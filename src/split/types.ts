@@ -44,3 +44,18 @@ export type SplitResult = {
   personalKop: number;
   totalKop: number;
 };
+
+export type Debt = {
+  fromId: string;
+  fromName: string;
+  toId: string;
+  toName: string;
+  amountKop: number;
+};
+
+export type Settlement = {
+  payerId: string;
+  payerName: string;
+  debts: Debt[];
+  debtKop: number;
+};

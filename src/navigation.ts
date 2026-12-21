@@ -8,4 +8,5 @@ export type RootStackParamList = {
   Tabs: undefined;
   Scan: undefined;
   Lookup: { payload: string };
+  History: undefined;
 };

@@ -52,4 +52,11 @@ export const t = {
   captchaHint: 'ДПС відкриє сторінку чека. Якщо з’явиться перевірка, підтвердіть її.',
   qtyMismatch: 'Кількість має зійтися з позицією',
   noPeople: 'Спочатку додайте учасників',
+  history: 'Історія',
+  historyCurrent: 'Поточний',
+  deleteSplit: 'Видалити цей чек?',
+  paidReceipt: 'Заплатив чек',
+  whoPaid: 'Хто платив?',
+  whoOwes: 'Хто кому винен',
+  missingSplit: 'Чек не знайдено',
 };

@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { t } from './src/i18n/uk';
 import type { RootStackParamList, RootTabParamList } from './src/navigation';
 import { CheckScreen } from './src/screens/CheckScreen';
+import { HistoryScreen } from './src/screens/HistoryScreen';
 import { PeopleScreen } from './src/screens/PeopleScreen';
 import { LookupScreen } from './src/screens/LookupScreen';
 import { ScanScreen } from './src/screens/ScanScreen';
@@ -29,18 +30,12 @@ function Tabs() {
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.muted,
         tabBarIcon: ({ color, size, focused }) => {
-          const name =
-            route.name === 'Check'
-              ? focused
-                ? 'receipt'
-                : 'receipt-outline'
-              : route.name === 'People'
-                ? focused
-                  ? 'people'
-                  : 'people-outline'
-                : focused
-                  ? 'pie-chart'
-                  : 'pie-chart-outline';
+          const icons = {
+            Check: focused ? 'receipt' : 'receipt-outline',
+            People: focused ? 'people' : 'people-outline',
+            Summary: focused ? 'pie-chart' : 'pie-chart-outline',
+          } as const;
+          const name = icons[route.name];
           return (
             <View
               style={{
@@ -98,6 +93,7 @@ function Root() {
         <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
         <Stack.Screen name="Scan" component={ScanScreen} options={{ title: t.scan }} />
         <Stack.Screen name="Lookup" component={LookupScreen} options={{ title: 'Чек ДПС' }} />
+        <Stack.Screen name="History" component={HistoryScreen} options={{ title: t.history }} />
       </Stack.Navigator>
     </NavigationContainer>
   );

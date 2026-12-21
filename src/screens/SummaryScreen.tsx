@@ -20,7 +20,7 @@ function peopleLabel(count: number) {
 
 export function SummaryScreen() {
   const { colors } = useTheme();
-  const { split, result, updateJar } = useSplit();
+  const { split, result, settlement, updateJar, updatePayer } = useSplit();
   const [jarOpen, setJarOpen] = useState(false);
   const [jar, setJar] = useState(split?.jarUrl ?? '');
   const [toast, setToast] = useState<string | null>(null);
@@ -44,7 +44,9 @@ export function SummaryScreen() {
 
   const copyChat = async () => {
     if (!result) return;
-    await Clipboard.setStringAsync(chatSummary(result.people, result.totalKop, split?.jarUrl ?? null, formatKopPlain));
+    await Clipboard.setStringAsync(
+      chatSummary(result.people, result.totalKop, split?.jarUrl ?? null, formatKopPlain, settlement),
+    );
     setToast(t.chatCopied);
   };
 
@@ -119,6 +121,52 @@ export function SummaryScreen() {
           </Pressable>
         ) : null}
 
+        {(split?.participants.length ?? 0) > 0 ? (
+          <View style={styles.payerBlock}>
+            <Text style={[styles.section, { color: colors.text }]}>{t.whoPaid}</Text>
+            <View style={styles.chips}>
+              {(split?.participants ?? []).map((person) => {
+                const on = split?.payerId === person.id;
+                return (
+                  <Pressable
+                    key={person.id}
+                    onPress={() => void updatePayer(on ? null : person.id)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: on ? colors.accentSoft : colors.surface,
+                        borderColor: on ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.chipAvatar, { backgroundColor: person.color }]}>
+                      <Text style={{ fontWeight: '800', color: colors.text }}>{person.name.slice(0, 1)}</Text>
+                    </View>
+                    <Text style={{ color: colors.text, fontWeight: '700' }}>{person.name}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {settlement ? (
+          <View style={styles.payerBlock}>
+            <Text style={[styles.section, { color: colors.text }]}>{t.whoOwes}</Text>
+            {settlement.debts.map((debt) => (
+              <View
+                key={`${debt.fromId}-${debt.toId}`}
+                style={[styles.debtRow, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              >
+                <Text style={{ color: colors.text, flex: 1, fontWeight: '700' }}>
+                  {debt.fromName} → {debt.toName}
+                </Text>
+                <Text style={{ color: colors.accent, fontWeight: '800' }}>{formatKop(debt.amountKop)}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
         <Text style={[styles.section, { color: colors.text }]}>{t.whoPays}</Text>
 
         {(result?.people ?? []).map((person) => {
@@ -129,7 +177,12 @@ export function SummaryScreen() {
                 <View style={[styles.avatar, { backgroundColor: stored?.color ?? colors.accentSoft }]}>
                   <Text style={[styles.avatarText, { color: colors.text }]}>{person.name.slice(0, 1)}</Text>
                 </View>
-                <Text style={[styles.name, { color: colors.text }]}>{person.name}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.name, { color: colors.text }]}>{person.name}</Text>
+                  {split?.payerId === person.id ? (
+                    <Text style={{ color: colors.muted, fontWeight: '700' }}>{t.paidReceipt}</Text>
+                  ) : null}
+                </View>
                 <Text style={[styles.due, { color: colors.accent }]}>{formatKop(person.totalKop)}</Text>
               </View>
               <View style={[styles.breakdown, { backgroundColor: colors.bg }]}>
@@ -217,11 +270,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   section: { fontSize: 16, fontWeight: '800', marginTop: spacing.xs },
+  payerBlock: { gap: spacing.sm },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderRadius: radius.pill,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  chipAvatar: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  debtRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 12,
+  },
   card: { borderRadius: 22, borderWidth: 1, padding: spacing.md, gap: spacing.sm },
   personRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   avatar: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontWeight: '800' },
-  name: { flex: 1, fontSize: 18, fontWeight: '800' },
+  name: { fontSize: 18, fontWeight: '800' },
   due: { fontSize: 18, fontWeight: '800' },
   breakdown: { borderRadius: radius.md, padding: spacing.sm, gap: 6 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 8 },

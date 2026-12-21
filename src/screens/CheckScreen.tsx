@@ -45,13 +45,13 @@ export function CheckScreen() {
 
   const ownerLabel = useCallback(
     (item: SplitItem) => {
-      if (item.mode === 'shared' || !split) return `${t.shared} (${peopleCount})`;
+      if (item.mode === 'shared') return `${t.shared} (${peopleCount})`;
       return item.shares
         .map((share) => namesById.get(share.participantId))
         .filter(Boolean)
         .join(', ');
     },
-    [namesById, peopleCount, split],
+    [namesById, peopleCount],
   );
 
   return (

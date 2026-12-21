@@ -1,4 +1,4 @@
-import type { Participant, PersonTotal, SplitItem, SplitResult } from './types';
+import type { Participant, PersonTotal, Settlement, SplitItem, SplitResult } from './types';
 
 function allocate(totalKop: number, weights: number[]): number[] {
   const sum = weights.reduce((acc, weight) => acc + weight, 0);
@@ -43,6 +43,11 @@ function itemWeights(item: SplitItem, participants: Participant[]): { ids: strin
     ids: shares.map((share) => share.participantId),
     weights: shares.map(() => 1),
   };
+}
+
+export function equalShareKop(totalKop: number, count: number): number {
+  if (count <= 0) return 0;
+  return Math.round(totalKop / count);
 }
 
 export function calculateSplit(participants: Participant[], items: SplitItem[]): SplitResult {
@@ -114,10 +119,17 @@ export function chatSummary(
   totalKop: number,
   jarUrl: string | null,
   formatKopPlain: (kop: number) => string,
+  settlement?: Settlement | null,
 ): string {
   const lines = [`ДілиЧек · ${formatKopPlain(totalKop)} ₴`];
   for (const person of people) {
     lines.push(`${person.name} — ${formatKopPlain(person.totalKop)} ₴`);
+  }
+  if (settlement) {
+    lines.push(`${settlement.payerName} заплатив чек`);
+    for (const debt of settlement.debts) {
+      lines.push(`${debt.fromName} → ${debt.toName} ${formatKopPlain(debt.amountKop)} ₴`);
+    }
   }
   if (jarUrl?.trim()) lines.push(jarUrl.trim());
   return lines.join('\n');

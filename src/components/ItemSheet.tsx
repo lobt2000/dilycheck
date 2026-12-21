@@ -4,6 +4,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { t } from '../i18n/uk';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
+import { equalShareKop } from '../split/calculate';
 import { formatKop } from '../split/money';
 import type { SplitItem, SplitMode } from '../split/types';
 import { radius, spacing } from '../theme';
@@ -24,9 +25,9 @@ export function ItemSheet({ item, onClose }: { item: SplitItem | null; onClose: 
   const selectedIds = Object.keys(selected);
   const perPerson = useMemo(() => {
     if (!item) return 0;
-    if (mode === 'shared') return Math.round(item.lineTotalKop / Math.max(split?.participants.length ?? 1, 1));
+    if (mode === 'shared') return equalShareKop(item.lineTotalKop, Math.max(split?.participants.length ?? 1, 1));
     if (selectedIds.length === 0) return 0;
-    return Math.round(item.lineTotalKop / selectedIds.length);
+    return equalShareKop(item.lineTotalKop, selectedIds.length);
   }, [item, mode, selectedIds.length, split?.participants.length]);
 
   if (!item || !split) return null;

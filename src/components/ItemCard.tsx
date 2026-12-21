@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { equalShareKop } from '../split/calculate';
 import { formatKop, formatKopPlain } from '../split/money';
 import type { SplitItem } from '../split/types';
 import { radius, spacing, type ThemeColors } from '../theme';
@@ -10,9 +11,9 @@ function qtyText(qty: number) {
 }
 
 function perPersonKop(item: SplitItem, peopleCount: number) {
-  if (item.mode === 'shared') return Math.round(item.lineTotalKop / Math.max(peopleCount, 1));
+  if (item.mode === 'shared') return equalShareKop(item.lineTotalKop, Math.max(peopleCount, 1));
   if (item.splitMode !== 'equal' || item.shares.length === 0) return null;
-  return Math.round(item.lineTotalKop / item.shares.length);
+  return equalShareKop(item.lineTotalKop, item.shares.length);
 }
 
 export const ItemCard = memo(function ItemCard({

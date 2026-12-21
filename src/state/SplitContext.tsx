@@ -1,25 +1,42 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  activateSplit,
   addManualItem,
   addParticipant,
   deleteItem,
   deleteParticipant,
+  deleteSplit,
+  listHistory,
   loadActiveSplit,
   renameParticipant,
   replaceReceipt,
   saveItem,
   seedExampleSplit,
   setJarUrl,
+  setPayerId,
   type ActiveSplit,
+  type HistorySplit,
 } from '../db/queries';
 import type { ReceiptImport } from '../import/types';
 import { calculateSplit } from '../split/calculate';
-import type { SplitItem, SplitResult } from '../split/types';
+import { settleSplit } from '../split/settle';
+import type { Settlement, SplitItem, SplitResult } from '../split/types';
 
 type SplitContextValue = {
   ready: boolean;
   split: ActiveSplit | null;
   result: SplitResult | null;
+  settlement: Settlement | null;
+  history: HistorySplit[];
   error: string | null;
   loadExample: () => Promise<void>;
   importReceipt: (receipt: ReceiptImport, source: string) => Promise<void>;
@@ -30,6 +47,10 @@ type SplitContextValue = {
   renamePerson: (id: string, name: string) => Promise<void>;
   removePerson: (id: string) => Promise<void>;
   updateJar: (url: string) => Promise<void>;
+  updatePayer: (id: string | null) => Promise<void>;
+  refreshHistory: () => Promise<void>;
+  openSplit: (id: number) => Promise<void>;
+  removeSplit: (id: number) => Promise<void>;
 };
 
 const SplitContext = createContext<SplitContextValue | null>(null);
@@ -37,28 +58,56 @@ const SplitContext = createContext<SplitContextValue | null>(null);
 export function SplitProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [split, setSplit] = useState<ActiveSplit | null>(null);
+  const [history, setHistory] = useState<HistorySplit[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const splitRef = useRef<ActiveSplit | null>(null);
+  const queueRef = useRef(Promise.resolve());
 
-  const apply = useCallback((next: ActiveSplit) => {
+  useEffect(() => {
+    splitRef.current = split;
+  }, [split]);
+
+  const apply = useCallback(async (next: ActiveSplit) => {
+    const rows = await listHistory();
+    splitRef.current = next;
     setSplit(next);
+    setHistory(rows);
     setError(null);
   }, []);
 
+  const enqueue = useCallback((task: () => Promise<void>) => {
+    const run = queueRef.current.then(task, task);
+    queueRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }, []);
+
   const withSplit = useCallback(
-    async (mutate: (current: ActiveSplit) => Promise<ActiveSplit>) => {
-      if (!split) return;
-      apply(await mutate(split));
-    },
-    [apply, split],
+    (mutate: (current: ActiveSplit) => Promise<ActiveSplit>) =>
+      enqueue(async () => {
+        const current = splitRef.current;
+        if (!current) return;
+        await apply(await mutate(current));
+      }),
+    [apply, enqueue],
   );
+
+  const refreshHistory = useCallback(async () => {
+    setHistory(await listHistory());
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const next = await loadActiveSplit();
+        const rows = await listHistory();
         if (!cancelled) {
+          splitRef.current = next;
           setSplit(next);
+          setHistory(rows);
           setError(null);
         }
       } catch (err: unknown) {
@@ -81,7 +130,18 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     }
   }, [split]);
 
-  const loadExample = useCallback(async () => apply(await seedExampleSplit()), [apply]);
+  const settlement = useMemo(() => {
+    if (!result) return null;
+    return settleSplit(result, split?.payerId ?? null);
+  }, [result, split?.payerId]);
+
+  const loadExample = useCallback(
+    () =>
+      enqueue(async () => {
+        await apply(await seedExampleSplit());
+      }),
+    [apply, enqueue],
+  );
   const importReceipt = useCallback(
     (receipt: ReceiptImport, source: string) =>
       withSplit((current) => replaceReceipt(receipt, source, current.participants)),
@@ -116,12 +176,37 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     (url: string) => withSplit((current) => setJarUrl(current.id, url)),
     [withSplit],
   );
+  const updatePayer = useCallback(
+    (id: string | null) => withSplit((current) => setPayerId(current.id, id)),
+    [withSplit],
+  );
+  const openSplit = useCallback(
+    (id: number) =>
+      enqueue(async () => {
+        try {
+          await apply(await activateSplit(id));
+        } catch (err: unknown) {
+          setError(err instanceof Error ? err.message : 'Чек не знайдено');
+          throw err;
+        }
+      }),
+    [apply, enqueue],
+  );
+  const removeSplit = useCallback(
+    (id: number) =>
+      enqueue(async () => {
+        await apply(await deleteSplit(id));
+      }),
+    [apply, enqueue],
+  );
 
   const value = useMemo<SplitContextValue>(
     () => ({
       ready,
       split,
       result,
+      settlement,
+      history,
       error,
       loadExample,
       importReceipt,
@@ -132,11 +217,17 @@ export function SplitProvider({ children }: { children: ReactNode }) {
       renamePerson,
       removePerson,
       updateJar,
+      updatePayer,
+      refreshHistory,
+      openSplit,
+      removeSplit,
     }),
     [
       ready,
       split,
       result,
+      settlement,
+      history,
       error,
       loadExample,
       importReceipt,
@@ -147,6 +238,10 @@ export function SplitProvider({ children }: { children: ReactNode }) {
       renamePerson,
       removePerson,
       updateJar,
+      updatePayer,
+      refreshHistory,
+      openSplit,
+      removeSplit,
     ],
   );
 

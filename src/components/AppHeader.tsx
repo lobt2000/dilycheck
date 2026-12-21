@@ -3,16 +3,11 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { t } from '../i18n/uk';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
+import { formatDay } from '../split/dates';
 import { formatKop } from '../split/money';
 import { radius, spacing } from '../theme';
 
-function formatReceiptDate(value: string) {
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) return value;
-  return `${match[3]}.${match[2]}.${match[1]}`;
-}
-
-export function AppHeader({ onTheme }: { onTheme: () => void }) {
+export function AppHeader({ onTheme, onHistory }: { onTheme: () => void; onHistory: () => void }) {
   const { colors } = useTheme();
   const { split, result } = useSplit();
   const total =
@@ -30,11 +25,14 @@ export function AppHeader({ onTheme }: { onTheme: () => void }) {
           <Text style={[styles.title, { color: colors.text }]}>{t.app}</Text>
           <Text style={[styles.meta, { color: colors.muted }]} numberOfLines={2}>
             {split?.receiptId ? `Чек #${split.receiptId}` : 'Новий чек'}
-            {split?.boughtAt ? ` · ${formatReceiptDate(split.boughtAt)}` : ''}
+            {split?.boughtAt ? ` · ${formatDay(split.boughtAt)}` : ''}
           </Text>
         </View>
       </View>
       <View style={styles.right}>
+        <Pressable onPress={onHistory} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
+          <Ionicons name="time-outline" size={16} color={colors.text} />
+        </Pressable>
         <Pressable onPress={onTheme} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
           <Ionicons name="contrast" size={16} color={colors.text} />
         </Pressable>
