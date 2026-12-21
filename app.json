@@ -22,7 +22,9 @@
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
-        "CAMERA"
+        "CAMERA",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
@@ -37,6 +39,12 @@
         }
       ],
       "expo-status-bar"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "b970dea5-6cb2-4126-8799-d41f7b6e94b2"
+      }
+    },
+    "owner": "lobt2000"
   }
 }
