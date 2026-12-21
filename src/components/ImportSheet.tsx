@@ -16,11 +16,13 @@ export function ImportSheet({
   onClose,
   onScan,
   onLookup,
+  onImported,
 }: {
   visible: boolean;
   onClose: () => void;
   onScan: () => void;
   onLookup: (payload: string) => void;
+  onImported?: () => void;
 }) {
   const { colors } = useTheme();
   const { split, importReceipt, addItem, loadExample } = useSplit();
@@ -40,12 +42,14 @@ export function ImportSheet({
     confirmAction(t.replaceConfirm, undefined, 'Замінити', () => void action());
   };
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<boolean | void>) => {
     setBusy(true);
     setError(null);
     try {
-      await action();
+      const imported = await action();
+      if (imported === false) return;
       onClose();
+      onImported?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не вдалося імпортувати');
     } finally {
@@ -92,7 +96,7 @@ export function ImportSheet({
                     type: ['text/csv', 'text/comma-separated-values', 'text/plain', '*/*'],
                     copyToCacheDirectory: true,
                   });
-                  if (picked.canceled) return;
+                  if (picked.canceled) return false;
                   const text = new File(picked.assets[0].uri).textSync();
                   await importReceipt(parseCsv(text), 'csv');
                 }),

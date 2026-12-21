@@ -25,7 +25,11 @@ export function TabScreen({
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]} edges={['top']}>
-      <AppHeader onTheme={() => setThemeOpen(true)} onHistory={() => navigation.navigate('History')} />
+      <AppHeader
+        onHome={() => navigation.navigate('Home')}
+        onTheme={() => setThemeOpen(true)}
+        onHistory={() => navigation.navigate('History', { from: 'split' })}
+      />
       {typeof children === 'function' ? children({ openImport }) : children}
       {withImport ? <ScanFab onPress={openImport} /> : null}
       <ThemeSheet visible={themeOpen} onClose={() => setThemeOpen(false)} />

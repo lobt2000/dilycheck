@@ -7,7 +7,15 @@ import { formatDay } from '../split/dates';
 import { formatKop } from '../split/money';
 import { radius, spacing } from '../theme';
 
-export function AppHeader({ onTheme, onHistory }: { onTheme: () => void; onHistory: () => void }) {
+export function AppHeader({
+  onHome,
+  onTheme,
+  onHistory,
+}: {
+  onHome: () => void;
+  onTheme: () => void;
+  onHistory: () => void;
+}) {
   const { colors } = useTheme();
   const { split, result } = useSplit();
   const total =
@@ -30,6 +38,9 @@ export function AppHeader({ onTheme, onHistory }: { onTheme: () => void; onHisto
         </View>
       </View>
       <View style={styles.right}>
+        <Pressable onPress={onHome} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
+          <Ionicons name="home-outline" size={16} color={colors.text} />
+        </Pressable>
         <Pressable onPress={onHistory} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
           <Ionicons name="time-outline" size={16} color={colors.text} />
         </Pressable>

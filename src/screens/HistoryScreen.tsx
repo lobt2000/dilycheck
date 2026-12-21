@@ -4,6 +4,7 @@ import { memo, useCallback, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { t } from '../i18n/uk';
+import { enterSplitWorkspace } from '../navigation';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
 import { formatDay } from '../split/dates';
@@ -58,7 +59,16 @@ const HistoryRow = memo(function HistoryRow({
   );
 });
 
-export function HistoryScreen({ navigation }: { navigation: { goBack: () => void } }) {
+export function HistoryScreen({
+  navigation,
+  route,
+}: {
+  navigation: {
+    goBack: () => void;
+    reset: (state: { index: number; routes: { name: 'Home' | 'Split' }[] }) => void;
+  };
+  route: { params: { from: 'home' | 'split' } };
+}) {
   const { colors } = useTheme();
   const { history, refreshHistory, openSplit, removeSplit } = useSplit();
   const [error, setError] = useState<string | null>(null);
@@ -69,20 +79,28 @@ export function HistoryScreen({ navigation }: { navigation: { goBack: () => void
     }, [refreshHistory]),
   );
 
+  const leaveHistory = useCallback(() => {
+    if (route.params.from === 'home') {
+      enterSplitWorkspace(navigation);
+      return;
+    }
+    navigation.goBack();
+  }, [navigation, route.params.from]);
+
   const onOpen = useCallback(
     (row: HistorySplit) => {
       setError(null);
       if (row.isActive) {
-        navigation.goBack();
+        leaveHistory();
         return;
       }
       void openSplit(row.id)
-        .then(() => navigation.goBack())
+        .then(() => leaveHistory())
         .catch((err: unknown) => {
           setError(err instanceof Error ? err.message : t.missingSplit);
         });
     },
-    [navigation, openSplit],
+    [leaveHistory, openSplit],
   );
 
   const onDelete = useCallback(
@@ -98,7 +116,13 @@ export function HistoryScreen({ navigation }: { navigation: { goBack: () => void
         data={history}
         keyExtractor={(row) => String(row.id)}
         contentContainerStyle={styles.list}
-        ListHeaderComponent={error ? <Text style={{ color: colors.danger }}>{error}</Text> : undefined}
+        ListHeaderComponent={
+          error ? (
+            <Text style={{ color: colors.danger }}>{error}</Text>
+          ) : history.length === 0 ? (
+            <Text style={{ color: colors.muted }}>{t.historyEmpty}</Text>
+          ) : undefined
+        }
         renderItem={({ item }) => (
           <HistoryRow row={item} colors={colors} onOpen={onOpen} onDelete={onDelete} />
         )}

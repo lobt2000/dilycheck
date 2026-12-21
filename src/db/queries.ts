@@ -7,6 +7,7 @@ import {
   exampleItems,
   exampleParticipants,
 } from '../split/exampleReceipt';
+import { isRealCurrentSplit, shouldClearLeftoverDemo } from '../split/current';
 import type { SplitItem, SplitMode } from '../split/types';
 import { getDb } from './database';
 
@@ -85,6 +86,34 @@ async function touchSplit(db: SQLiteDatabase, splitId: number) {
 
 async function setActiveSplitId(db: SQLiteDatabase, splitId: number) {
   await setMeta(db, 'active_split_id', String(splitId));
+}
+
+async function clearActiveSplitId(db: SQLiteDatabase) {
+  await db.runAsync('DELETE FROM app_meta WHERE key = ?', 'active_split_id');
+}
+
+async function itemCount(db: SQLiteDatabase, splitId: number): Promise<number> {
+  const row = await db.getFirstAsync<{ n: number }>(
+    'SELECT COUNT(*) as n FROM items WHERE split_id = ?',
+    splitId,
+  );
+  return row?.n ?? 0;
+}
+
+async function candidateFor(
+  db: SQLiteDatabase,
+  splitId: number,
+): Promise<{ source: string; receiptId: string | null; itemCount: number } | null> {
+  const split = await db.getFirstAsync<{ source: string; receipt_id: string | null }>(
+    'SELECT source, receipt_id FROM splits WHERE id = ?',
+    splitId,
+  );
+  if (!split) return null;
+  return {
+    source: split.source,
+    receiptId: split.receipt_id,
+    itemCount: await itemCount(db, splitId),
+  };
 }
 
 async function readActiveSplitId(db: SQLiteDatabase): Promise<number> {
@@ -268,22 +297,26 @@ async function insertSplitContents(
   return splitId;
 }
 
-export async function loadActiveSplit(): Promise<ActiveSplit> {
+export async function loadActiveSplit(): Promise<ActiveSplit | null> {
   const db = await getDb();
+  const homeReady = (await getMeta(db, 'home_ready')) === '1';
   const activeId = await readActiveSplitId(db);
-  if (activeId) {
-    const existing = await db.getFirstAsync<{ id: number }>('SELECT id FROM splits WHERE id = ?', activeId);
-    if (existing) return readSplit(existing.id);
+  const candidate = activeId ? await candidateFor(db, activeId) : null;
+
+  if (shouldClearLeftoverDemo(homeReady, candidate)) {
+    await clearActiveSplitId(db);
+    await setMeta(db, 'home_ready', '1');
+    return null;
   }
 
-  const newest = await db.getFirstAsync<{ id: number }>(
-    'SELECT id FROM splits ORDER BY updated_at DESC, id DESC LIMIT 1',
-  );
-  if (newest) {
-    await setActiveSplitId(db, newest.id);
-    return readSplit(newest.id);
+  if (!homeReady) await setMeta(db, 'home_ready', '1');
+
+  if (!activeId || !isRealCurrentSplit(candidate)) {
+    if (activeId) await clearActiveSplitId(db);
+    return null;
   }
-  return seedExampleSplit();
+
+  return readSplit(activeId);
 }
 
 export async function seedExampleSplit(): Promise<ActiveSplit> {
@@ -425,23 +458,7 @@ export async function activateSplit(splitId: number): Promise<ActiveSplit> {
   return readSplit(splitId);
 }
 
-async function insertEmptySplit(db: SQLiteDatabase): Promise<number> {
-  const stamp = nowIso();
-  const result = await db.runAsync(
-    `INSERT INTO splits (title, total_kop, source, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?)`,
-    'Чек',
-    0,
-    'manual',
-    stamp,
-    stamp,
-  );
-  const splitId = Number(result.lastInsertRowId);
-  await setActiveSplitId(db, splitId);
-  return splitId;
-}
-
-export async function deleteSplit(splitId: number): Promise<ActiveSplit> {
+export async function deleteSplit(splitId: number): Promise<ActiveSplit | null> {
   const db = await getDb();
   const activeId = await readActiveSplitId(db);
   await db.runAsync('DELETE FROM splits WHERE id = ?', splitId);
@@ -452,11 +469,41 @@ export async function deleteSplit(splitId: number): Promise<ActiveSplit> {
     'SELECT id FROM splits ORDER BY updated_at DESC, id DESC LIMIT 1',
   );
   if (next) {
-    await setActiveSplitId(db, next.id);
-    return readSplit(next.id);
+    const candidate = await candidateFor(db, next.id);
+    if (isRealCurrentSplit(candidate)) {
+      await setActiveSplitId(db, next.id);
+      return readSplit(next.id);
+    }
   }
-  const emptyId = await insertEmptySplit(db);
-  return readSplit(emptyId);
+  await clearActiveSplitId(db);
+  return null;
+}
+
+export async function createManualSplit(): Promise<ActiveSplit> {
+  const db = await getDb();
+  const stamp = nowIso();
+  const people = exampleParticipants.map((person) => ({
+    id: newId('person'),
+    name: person.name,
+  }));
+  const splitId = await insertSplitContents(
+    db,
+    async () => {
+      const result = await db.runAsync(
+        `INSERT INTO splits (title, total_kop, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        'Чек',
+        0,
+        'manual',
+        stamp,
+        stamp,
+      );
+      return Number(result.lastInsertRowId);
+    },
+    people,
+    [],
+  );
+  return readSplit(splitId);
 }
 
 export async function setPayerId(splitId: number, payerId: string | null): Promise<ActiveSplit> {

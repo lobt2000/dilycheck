@@ -59,4 +59,9 @@ export const t = {
   whoPaid: 'Хто платив?',
   whoOwes: 'Хто кому винен',
   missingSplit: 'Чек не знайдено',
+  home: 'Головна',
+  homeLead: 'Відскануйте чек і розділіть його з друзями.',
+  scanReceipt: 'Сканувати чек',
+  continueSplit: 'Продовжити',
+  historyEmpty: 'Поки немає збережених чеків.',
 };

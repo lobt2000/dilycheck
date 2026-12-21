@@ -10,6 +10,7 @@ import { t } from './src/i18n/uk';
 import type { RootStackParamList, RootTabParamList } from './src/navigation';
 import { CheckScreen } from './src/screens/CheckScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
+import { HomeScreen } from './src/screens/HomeScreen';
 import { PeopleScreen } from './src/screens/PeopleScreen';
 import { LookupScreen } from './src/screens/LookupScreen';
 import { ScanScreen } from './src/screens/ScanScreen';
@@ -90,7 +91,8 @@ function Root() {
     <NavigationContainer theme={navTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack.Navigator>
-        <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
+        <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="Split" component={Tabs} options={{ headerShown: false }} />
         <Stack.Screen name="Scan" component={ScanScreen} options={{ title: t.scan }} />
         <Stack.Screen name="Lookup" component={LookupScreen} options={{ title: 'Чек ДПС' }} />
         <Stack.Screen name="History" component={HistoryScreen} options={{ title: t.history }} />

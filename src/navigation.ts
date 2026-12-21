@@ -5,8 +5,18 @@ export type RootTabParamList = {
 };
 
 export type RootStackParamList = {
-  Tabs: undefined;
+  Home: undefined;
+  Split: undefined;
   Scan: undefined;
   Lookup: { payload: string };
-  History: undefined;
+  History: { from: 'home' | 'split' };
 };
+
+export function enterSplitWorkspace(navigation: {
+  reset: (state: { index: number; routes: { name: 'Home' | 'Split' }[] }) => void;
+}) {
+  navigation.reset({
+    index: 1,
+    routes: [{ name: 'Home' }, { name: 'Split' }],
+  });
+}

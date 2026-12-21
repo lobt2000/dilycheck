@@ -12,6 +12,7 @@ import {
   activateSplit,
   addManualItem,
   addParticipant,
+  createManualSplit,
   deleteItem,
   deleteParticipant,
   deleteSplit,
@@ -67,7 +68,7 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     splitRef.current = split;
   }, [split]);
 
-  const apply = useCallback(async (next: ActiveSplit) => {
+  const apply = useCallback(async (next: ActiveSplit | null) => {
     const rows = await listHistory();
     splitRef.current = next;
     setSplit(next);
@@ -144,8 +145,11 @@ export function SplitProvider({ children }: { children: ReactNode }) {
   );
   const importReceipt = useCallback(
     (receipt: ReceiptImport, source: string) =>
-      withSplit((current) => replaceReceipt(receipt, source, current.participants)),
-    [withSplit],
+      enqueue(async () => {
+        const current = splitRef.current;
+        await apply(await replaceReceipt(receipt, source, current?.participants ?? []));
+      }),
+    [apply, enqueue],
   );
   const saveAssignment = useCallback(
     (item: SplitItem) => withSplit((current) => saveItem(current.id, item)),
@@ -153,8 +157,11 @@ export function SplitProvider({ children }: { children: ReactNode }) {
   );
   const addItem = useCallback(
     (item: { name: string; qty: number; unitPriceKop: number; discountKop: number }) =>
-      withSplit((current) => addManualItem(current.id, item)),
-    [withSplit],
+      enqueue(async () => {
+        const current = splitRef.current ?? (await createManualSplit());
+        await apply(await addManualItem(current.id, item));
+      }),
+    [apply, enqueue],
   );
   const removeItem = useCallback(
     (itemId: string) => withSplit((current) => deleteItem(current.id, itemId)),

@@ -4,6 +4,7 @@ import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { DPS_CAPTURE_SCRIPT } from '../import/dpsCapture';
 import { fiscalCheckUrl, receiptFromDpsBody, receiptFromQr } from '../import/dps';
 import { t } from '../i18n/uk';
+import { enterSplitWorkspace } from '../navigation';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
 import { confirmAction } from '../ui/confirm';
@@ -14,7 +15,10 @@ export function LookupScreen({
   navigation,
 }: {
   route: { params: { payload: string } };
-  navigation: { goBack: () => void; navigate: (name: 'Tabs') => void };
+  navigation: {
+    goBack: () => void;
+    reset: (state: { index: number; routes: { name: 'Home' | 'Split' }[] }) => void;
+  };
 }) {
   const { colors } = useTheme();
   const { importReceipt, split } = useSplit();
@@ -33,7 +37,7 @@ export function LookupScreen({
       const receipt = receiptFromQr(payload, receiptFromDpsBody(body));
       const apply = async () => {
         await importReceipt(receipt, 'qr');
-        navigation.navigate('Tabs');
+        enterSplitWorkspace(navigation);
       };
       if ((split?.items.length ?? 0) > 0) {
         confirmAction(
