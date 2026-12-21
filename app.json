@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "ДілиЧек",
+    "slug": "dilycheck",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "scheme": "dilycheck",
+    "newArchEnabled": false,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "ua.personal.dilycheck"
+    },
+    "android": {
+      "package": "ua.personal.dilycheck",
+      "adaptiveIcon": {
+        "backgroundColor": "#F6FAF7",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "CAMERA"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Дозвольте камеру, щоб сканувати QR-код фіскального чека."
+        }
+      ],
+      "expo-status-bar"
+    ]
+  }
+}

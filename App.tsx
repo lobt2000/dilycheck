@@ -1,0 +1,116 @@
+import { Ionicons } from '@expo/vector-icons';
+import { NavigationContainer, DarkTheme, DefaultTheme } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useMemo } from 'react';
+import { ActivityIndicator, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { t } from './src/i18n/uk';
+import type { RootStackParamList, RootTabParamList } from './src/navigation';
+import { CheckScreen } from './src/screens/CheckScreen';
+import { PeopleScreen } from './src/screens/PeopleScreen';
+import { LookupScreen } from './src/screens/LookupScreen';
+import { ScanScreen } from './src/screens/ScanScreen';
+import { SummaryScreen } from './src/screens/SummaryScreen';
+import { SplitProvider, useSplit } from './src/state/SplitContext';
+import { ThemeProvider, useTheme } from './src/state/ThemeContext';
+
+const Tab = createBottomTabNavigator<RootTabParamList>();
+const Stack = createNativeStackNavigator<RootStackParamList>();
+
+function Tabs() {
+  const { colors } = useTheme();
+  return (
+    <Tab.Navigator
+      screenOptions={({ route }) => ({
+        headerShown: false,
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
+        tabBarActiveTintColor: colors.accent,
+        tabBarInactiveTintColor: colors.muted,
+        tabBarIcon: ({ color, size, focused }) => {
+          const name =
+            route.name === 'Check'
+              ? focused
+                ? 'receipt'
+                : 'receipt-outline'
+              : route.name === 'People'
+                ? focused
+                  ? 'people'
+                  : 'people-outline'
+                : focused
+                  ? 'pie-chart'
+                  : 'pie-chart-outline';
+          return (
+            <View
+              style={{
+                minWidth: 56,
+                height: 32,
+                borderRadius: 16,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: focused ? colors.surfaceAlt : 'transparent',
+              }}
+            >
+              <Ionicons name={name} size={size} color={color} />
+            </View>
+          );
+        },
+      })}
+    >
+      <Tab.Screen name="Check" component={CheckScreen} options={{ title: t.tabs.check }} />
+      <Tab.Screen name="People" component={PeopleScreen} options={{ title: t.tabs.people }} />
+      <Tab.Screen name="Summary" component={SummaryScreen} options={{ title: t.tabs.summary }} />
+    </Tab.Navigator>
+  );
+}
+
+function Root() {
+  const { colors, scheme } = useTheme();
+  const { ready } = useSplit();
+  const navTheme = useMemo(
+    () => ({
+      ...(scheme === 'dark' ? DarkTheme : DefaultTheme),
+      colors: {
+        ...(scheme === 'dark' ? DarkTheme.colors : DefaultTheme.colors),
+        background: colors.bg,
+        card: colors.surface,
+        text: colors.text,
+        border: colors.border,
+        primary: colors.accent,
+      },
+    }),
+    [colors, scheme],
+  );
+
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
+        <ActivityIndicator color={colors.accent} />
+      </View>
+    );
+  }
+
+  return (
+    <NavigationContainer theme={navTheme}>
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <Stack.Navigator>
+        <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
+        <Stack.Screen name="Scan" component={ScanScreen} options={{ title: t.scan }} />
+        <Stack.Screen name="Lookup" component={LookupScreen} options={{ title: 'Чек ДПС' }} />
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <SplitProvider>
+          <Root />
+        </SplitProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
+  );
+}
