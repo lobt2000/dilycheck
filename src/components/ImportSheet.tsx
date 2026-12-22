@@ -76,9 +76,10 @@ export function ImportSheet({
         disabled={busy}
         onPress={() => {
           try {
-            parseFiscalQr(payload);
+            const next = payload.trim();
+            parseFiscalQr(next);
             onClose();
-            onLookup(payload);
+            onLookup(next);
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Не вдалося імпортувати');
           }

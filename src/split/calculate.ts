@@ -106,8 +106,14 @@ export function calculateSplit(participants: Participant[], items: SplitItem[]):
     person.totalKop += sharedParts[index];
   });
 
+  const ordered: PersonTotal[] = [];
+  for (const participant of participants) {
+    const person = people.get(participant.id);
+    if (person) ordered.push(person);
+  }
+
   return {
-    people: participants.map((person) => people.get(person.id)!),
+    people: ordered,
     sharedKop,
     personalKop,
     totalKop,

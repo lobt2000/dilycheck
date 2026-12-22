@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { DPS_CAPTURE_SCRIPT } from '../import/dpsCapture';
-import { fiscalCheckUrl, receiptFromDpsBody, receiptFromQr } from '../import/dps';
+import { fiscalCheckUrlFromQr, receiptFromDpsBody, receiptFromParsedQr } from '../import/dps';
+import { parseFiscalQr } from '../import/qr';
 import { t } from '../i18n/uk';
 import { enterSplitWorkspace } from '../navigation';
 import { useSplit } from '../state/SplitContext';
@@ -26,15 +27,27 @@ export function LookupScreen({
   const [busy, setBusy] = useState(false);
   const handled = useRef(false);
   const payload = route.params.payload;
-  const url = fiscalCheckUrl(payload);
+  const parsed = useMemo(() => {
+    try {
+      const qr = parseFiscalQr(payload);
+      return { qr, url: fiscalCheckUrlFromQr(qr), parseError: null };
+    } catch (err) {
+      return {
+        qr: null,
+        url: null,
+        parseError: err instanceof Error ? err.message : 'Це не QR фіскального чека',
+      };
+    }
+  }, [payload]);
+  const source = useMemo(() => (parsed.url ? { uri: parsed.url } : null), [parsed.url]);
 
   const finish = async (body: string) => {
-    if (handled.current) return;
+    if (handled.current || !parsed.qr) return;
     handled.current = true;
     setBusy(true);
     setError(null);
     try {
-      const receipt = receiptFromQr(payload, receiptFromDpsBody(body));
+      const receipt = receiptFromParsedQr(parsed.qr, receiptFromDpsBody(body));
       const apply = async () => {
         await importReceipt(receipt, 'qr');
         enterSplitWorkspace(navigation);
@@ -72,20 +85,27 @@ export function LookupScreen({
   return (
     <View style={[styles.screen, { backgroundColor: colors.bg }]}>
       <Text style={[styles.hint, { color: colors.text }]}>{t.captchaHint}</Text>
-      {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
-      <WebView
-        source={{ uri: url }}
-        style={styles.web}
-        originWhitelist={['https://*']}
-        injectedJavaScriptBeforeContentLoaded={DPS_CAPTURE_SCRIPT}
-        onMessage={onMessage}
-        startInLoadingState
-        renderLoading={() => (
-          <View style={styles.loading}>
-            <ActivityIndicator color={colors.accent} />
-          </View>
-        )}
-      />
+      {parsed.parseError || error ? (
+        <Text style={[styles.error, { color: colors.danger }]}>{parsed.parseError || error}</Text>
+      ) : null}
+      {source ? (
+        <WebView
+          source={source}
+          style={styles.web}
+          originWhitelist={['https://*']}
+          injectedJavaScriptBeforeContentLoaded={DPS_CAPTURE_SCRIPT}
+          injectedJavaScript={DPS_CAPTURE_SCRIPT}
+          onMessage={onMessage}
+          startInLoadingState
+          renderLoading={() => (
+            <View style={styles.loading}>
+              <ActivityIndicator color={colors.accent} />
+            </View>
+          )}
+        />
+      ) : (
+        <View style={styles.web} />
+      )}
       {busy ? (
         <View style={[styles.busy, { backgroundColor: colors.surface }]}>
           <ActivityIndicator color={colors.accent} />

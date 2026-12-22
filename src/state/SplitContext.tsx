@@ -131,13 +131,7 @@ export function SplitProvider({ children }: { children: ReactNode }) {
           setHistory(rows);
           setError(null);
           if (next && needsGroupSetup({ itemCount: next.items.length, peopleCount: next.participants.length })) {
-            const previous = await previousPeopleNames(next.id);
-            const setup = groupSetupForNewSplit(previous);
-            setGroupSetup(
-              setup.kind === 'choose'
-                ? setup
-                : { kind: 'create', canReuse: false, previousNames: [] },
-            );
+            beginGroupSetup(next, await previousPeopleNames(next.id));
           }
         }
       } catch (err: unknown) {
@@ -149,7 +143,7 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [beginGroupSetup]);
 
   const result = useMemo(() => {
     if (!split || split.participants.length === 0) return null;
@@ -252,16 +246,12 @@ export function SplitProvider({ children }: { children: ReactNode }) {
         const next = await deleteSplit(id);
         await apply(next);
         if (next && needsGroupSetup({ itemCount: next.items.length, peopleCount: next.participants.length })) {
-          const previous = await previousPeopleNames(next.id);
-          const setup = groupSetupForNewSplit(previous);
-          setGroupSetup(
-            setup.kind === 'choose' ? setup : { kind: 'create', canReuse: false, previousNames: [] },
-          );
+          beginGroupSetup(next, await previousPeopleNames(next.id));
         } else {
           setGroupSetup({ kind: 'none' });
         }
       }),
-    [apply, enqueue],
+    [apply, beginGroupSetup, enqueue],
   );
   const reusePreviousGroup = useCallback(
     () =>

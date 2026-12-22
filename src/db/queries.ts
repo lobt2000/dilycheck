@@ -594,25 +594,31 @@ export async function deleteItem(splitId: number, itemId: string): Promise<Activ
 
 export async function previousPeopleNames(excludeSplitId?: number): Promise<string[]> {
   const db = await getDb();
-  const rows = await db.getAllAsync<{ id: number; source: string }>(
-    `SELECT s.id, s.source FROM splits s
-     WHERE EXISTS (SELECT 1 FROM participants p WHERE p.split_id = s.id)
-       AND (? IS NULL OR s.id != ?)
-     ORDER BY s.updated_at DESC, s.id DESC`,
+  const rows = await db.getAllAsync<{ id: number; source: string; name: string }>(
+    `SELECT s.id, s.source, p.name
+     FROM splits s
+     JOIN participants p ON p.split_id = s.id
+     WHERE (? IS NULL OR s.id != ?)
+     ORDER BY s.updated_at DESC, s.id DESC, p.sort_order`,
     excludeSplitId ?? null,
     excludeSplitId ?? null,
   );
+
+  let currentId: number | null = null;
+  let source = '';
+  let names: string[] = [];
+  const take = () => source !== 'example' && names.length > 0 && !isSeededExampleGroup(names);
+
   for (const row of rows) {
-    if (row.source === 'example') continue;
-    const people = await db.getAllAsync<{ name: string }>(
-      'SELECT name FROM participants WHERE split_id = ? ORDER BY sort_order',
-      row.id,
-    );
-    const names = people.map((person) => person.name);
-    if (names.length === 0 || isSeededExampleGroup(names)) continue;
-    return names;
+    if (currentId !== row.id) {
+      if (currentId != null && take()) return names;
+      currentId = row.id;
+      source = row.source;
+      names = [];
+    }
+    names.push(row.name);
   }
-  return [];
+  return take() ? names : [];
 }
 
 export async function replaceParticipants(splitId: number, names: string[]): Promise<ActiveSplit> {

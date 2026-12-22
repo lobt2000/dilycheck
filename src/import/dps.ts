@@ -1,6 +1,6 @@
 import { decodeCheckXml, parseCheckXml } from './dpsXml';
-import { parseFiscalQr } from './qr';
-import type { ReceiptImport } from './types';
+import { fiscalBoughtAt, parseFiscalQr } from './qr';
+import type { FiscalQr, ReceiptImport } from './types';
 
 type DpsLookupResponse = {
   checkXml?: string;
@@ -9,17 +9,24 @@ type DpsLookupResponse = {
   error_description?: string;
 };
 
+function encodeQuery(entries: [string, string][]): string {
+  return entries.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&');
+}
+
+export function fiscalCheckUrlFromQr(qr: FiscalQr): string {
+  const entries: [string, string][] = [
+    ['id', qr.id],
+    ['date', qr.date],
+    ['time', qr.time.slice(0, 4)],
+    ['fn', qr.fn],
+    ['sm', qr.sm],
+  ];
+  if (qr.mac) entries.push(['mac', qr.mac]);
+  return `https://cabinet.tax.gov.ua/cashregs/check?${encodeQuery(entries)}`;
+}
+
 export function fiscalCheckUrl(payload: string): string {
-  const qr = parseFiscalQr(payload);
-  const params = new URLSearchParams({
-    id: qr.id,
-    date: qr.date,
-    time: qr.time.slice(0, 4),
-    fn: qr.fn,
-    sm: qr.sm,
-  });
-  if (qr.mac) params.set('mac', qr.mac);
-  return `https://cabinet.tax.gov.ua/cashregs/check?${params.toString()}`;
+  return fiscalCheckUrlFromQr(parseFiscalQr(payload));
 }
 
 export function receiptFromDpsBody(body: string): ReceiptImport {
@@ -43,10 +50,13 @@ export function receiptFromDpsBody(body: string): ReceiptImport {
 }
 
 export function receiptFromQr(payload: string, receipt: ReceiptImport): ReceiptImport {
-  const qr = parseFiscalQr(payload);
+  return receiptFromParsedQr(parseFiscalQr(payload), receipt);
+}
+
+export function receiptFromParsedQr(qr: FiscalQr, receipt: ReceiptImport): ReceiptImport {
   return {
     ...receipt,
     receiptId: qr.id,
-    boughtAt: `${qr.date.slice(6, 8)}.${qr.date.slice(4, 6)}.${qr.date.slice(0, 4)} ${qr.time.slice(0, 2)}:${qr.time.slice(2, 4)}`,
+    boughtAt: fiscalBoughtAt(qr),
   };
 }
