@@ -8,6 +8,7 @@ import {
   exampleParticipants,
 } from '../split/exampleReceipt';
 import { isRealCurrentSplit, shouldClearLeftoverDemo } from '../split/current';
+import { isSeededExampleGroup, namesForNewSplit, uniquePersonNames } from '../split/group';
 import type { SplitItem, SplitMode } from '../split/types';
 import { getDb } from './database';
 
@@ -311,12 +312,21 @@ export async function loadActiveSplit(): Promise<ActiveSplit | null> {
 
   if (!homeReady) await setMeta(db, 'home_ready', '1');
 
+  const clearedSeeded = (await getMeta(db, 'cleared_seeded_people')) === '1';
+  if (!clearedSeeded) await setMeta(db, 'cleared_seeded_people', '1');
+
   if (!activeId || !isRealCurrentSplit(candidate)) {
     if (activeId) await clearActiveSplitId(db);
     return null;
   }
 
-  return readSplit(activeId);
+  const split = await readSplit(activeId);
+  if (!clearedSeeded && split.source !== 'example' && isSeededExampleGroup(split.participants.map((person) => person.name))) {
+    await replaceParticipants(split.id, []);
+    return readSplit(split.id);
+  }
+
+  return split;
 }
 
 export async function seedExampleSplit(): Promise<ActiveSplit> {
@@ -364,7 +374,9 @@ export async function replaceReceipt(
 ): Promise<ActiveSplit> {
   const db = await getDb();
   const stamp = nowIso();
-  const people = clonePeople(keepParticipants.length > 0 ? keepParticipants : exampleParticipants);
+  const people = clonePeople(
+    namesForNewSplit(keepParticipants.map((person) => person.name)).map((name) => ({ name })),
+  );
   const items = receipt.items.map((item, index) => ({
     id: newId(`item-${index}`),
     name: item.name,
@@ -482,10 +494,6 @@ export async function deleteSplit(splitId: number): Promise<ActiveSplit | null> 
 export async function createManualSplit(): Promise<ActiveSplit> {
   const db = await getDb();
   const stamp = nowIso();
-  const people = exampleParticipants.map((person) => ({
-    id: newId('person'),
-    name: person.name,
-  }));
   const splitId = await insertSplitContents(
     db,
     async () => {
@@ -500,7 +508,7 @@ export async function createManualSplit(): Promise<ActiveSplit> {
       );
       return Number(result.lastInsertRowId);
     },
-    people,
+    [],
     [],
   );
   return readSplit(splitId);
@@ -580,6 +588,49 @@ export async function deleteItem(splitId: number, itemId: string): Promise<Activ
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM items WHERE id = ?', itemId);
     await touchSplit(db, splitId);
+  });
+  return readSplit(splitId);
+}
+
+export async function previousPeopleNames(excludeSplitId?: number): Promise<string[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{ id: number; source: string }>(
+    `SELECT s.id, s.source FROM splits s
+     WHERE EXISTS (SELECT 1 FROM participants p WHERE p.split_id = s.id)
+       AND (? IS NULL OR s.id != ?)
+     ORDER BY s.updated_at DESC, s.id DESC`,
+    excludeSplitId ?? null,
+    excludeSplitId ?? null,
+  );
+  for (const row of rows) {
+    if (row.source === 'example') continue;
+    const people = await db.getAllAsync<{ name: string }>(
+      'SELECT name FROM participants WHERE split_id = ? ORDER BY sort_order',
+      row.id,
+    );
+    const names = people.map((person) => person.name);
+    if (names.length === 0 || isSeededExampleGroup(names)) continue;
+    return names;
+  }
+  return [];
+}
+
+export async function replaceParticipants(splitId: number, names: string[]): Promise<ActiveSplit> {
+  const db = await getDb();
+  const people = uniquePersonNames(names).map((name) => ({ id: newId('person'), name }));
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'DELETE FROM item_shares WHERE participant_id IN (SELECT id FROM participants WHERE split_id = ?)',
+      splitId,
+    );
+    await db.runAsync(
+      `UPDATE items SET mode = 'shared', split_mode = 'equal'
+       WHERE split_id = ?`,
+      splitId,
+    );
+    await db.runAsync('DELETE FROM participants WHERE split_id = ?', splitId);
+    await db.runAsync('UPDATE splits SET payer_id = NULL, updated_at = ? WHERE id = ?', nowIso(), splitId);
+    await insertParticipants(db, splitId, people);
   });
   return readSplit(splitId);
 }

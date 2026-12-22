@@ -18,7 +18,9 @@ import {
   deleteSplit,
   listHistory,
   loadActiveSplit,
+  previousPeopleNames,
   renameParticipant,
+  replaceParticipants,
   replaceReceipt,
   saveItem,
   seedExampleSplit,
@@ -29,6 +31,7 @@ import {
 } from '../db/queries';
 import type { ReceiptImport } from '../import/types';
 import { calculateSplit } from '../split/calculate';
+import { groupSetupForNewSplit, needsGroupSetup, usablePreviousNames, type GroupSetup } from '../split/group';
 import { settleSplit } from '../split/settle';
 import type { Settlement, SplitItem, SplitResult } from '../split/types';
 
@@ -39,8 +42,11 @@ type SplitContextValue = {
   settlement: Settlement | null;
   history: HistorySplit[];
   error: string | null;
+  groupSetup: GroupSetup;
   loadExample: () => Promise<void>;
   importReceipt: (receipt: ReceiptImport, source: string) => Promise<void>;
+  reusePreviousGroup: () => Promise<void>;
+  saveGroup: (names: string[]) => Promise<void>;
   saveAssignment: (item: SplitItem) => Promise<void>;
   addItem: (item: { name: string; qty: number; unitPriceKop: number; discountKop: number }) => Promise<void>;
   removeItem: (itemId: string) => Promise<void>;
@@ -61,6 +67,7 @@ export function SplitProvider({ children }: { children: ReactNode }) {
   const [split, setSplit] = useState<ActiveSplit | null>(null);
   const [history, setHistory] = useState<HistorySplit[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [groupSetup, setGroupSetup] = useState<GroupSetup>({ kind: 'none' });
   const splitRef = useRef<ActiveSplit | null>(null);
   const queueRef = useRef(Promise.resolve());
 
@@ -74,6 +81,19 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     setSplit(next);
     setHistory(rows);
     setError(null);
+  }, []);
+
+  const beginGroupSetup = useCallback((next: ActiveSplit, previousNames: string[]) => {
+    if (!needsGroupSetup({ itemCount: next.items.length, peopleCount: next.participants.length })) {
+      setGroupSetup({ kind: 'none' });
+      return;
+    }
+    const setup = groupSetupForNewSplit(previousNames);
+    if (setup.kind === 'choose') {
+      setGroupSetup(setup);
+      return;
+    }
+    setGroupSetup({ kind: 'create', canReuse: false, previousNames: [] });
   }, []);
 
   const enqueue = useCallback((task: () => Promise<void>) => {
@@ -110,6 +130,15 @@ export function SplitProvider({ children }: { children: ReactNode }) {
           setSplit(next);
           setHistory(rows);
           setError(null);
+          if (next && needsGroupSetup({ itemCount: next.items.length, peopleCount: next.participants.length })) {
+            const previous = await previousPeopleNames(next.id);
+            const setup = groupSetupForNewSplit(previous);
+            setGroupSetup(
+              setup.kind === 'choose'
+                ? setup
+                : { kind: 'create', canReuse: false, previousNames: [] },
+            );
+          }
         }
       } catch (err: unknown) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Не вдалося відкрити чек');
@@ -140,6 +169,7 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     () =>
       enqueue(async () => {
         await apply(await seedExampleSplit());
+        setGroupSetup({ kind: 'none' });
       }),
     [apply, enqueue],
   );
@@ -147,9 +177,16 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     (receipt: ReceiptImport, source: string) =>
       enqueue(async () => {
         const current = splitRef.current;
-        await apply(await replaceReceipt(receipt, source, current?.participants ?? []));
+        const fromCurrent = usablePreviousNames(
+          current?.source,
+          current?.participants.map((person) => person.name) ?? [],
+        );
+        const previous = fromCurrent.length > 0 ? fromCurrent : await previousPeopleNames(current?.id);
+        const next = await replaceReceipt(receipt, source, []);
+        await apply(next);
+        beginGroupSetup(next, previous);
       }),
-    [apply, enqueue],
+    [apply, beginGroupSetup, enqueue],
   );
   const saveAssignment = useCallback(
     (item: SplitItem) => withSplit((current) => saveItem(current.id, item)),
@@ -158,10 +195,18 @@ export function SplitProvider({ children }: { children: ReactNode }) {
   const addItem = useCallback(
     (item: { name: string; qty: number; unitPriceKop: number; discountKop: number }) =>
       enqueue(async () => {
-        const current = splitRef.current ?? (await createManualSplit());
-        await apply(await addManualItem(current.id, item));
+        const existing = splitRef.current;
+        const fromCurrent = usablePreviousNames(
+          existing?.source,
+          existing?.participants.map((person) => person.name) ?? [],
+        );
+        const previous = fromCurrent.length > 0 ? fromCurrent : await previousPeopleNames(existing?.id);
+        const current = existing ?? (await createManualSplit());
+        const next = await addManualItem(current.id, item);
+        await apply(next);
+        if (!existing) beginGroupSetup(next, previous);
       }),
-    [apply, enqueue],
+    [apply, beginGroupSetup, enqueue],
   );
   const removeItem = useCallback(
     (itemId: string) => withSplit((current) => deleteItem(current.id, itemId)),
@@ -191,7 +236,9 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     (id: number) =>
       enqueue(async () => {
         try {
-          await apply(await activateSplit(id));
+          const next = await activateSplit(id);
+          await apply(next);
+          setGroupSetup({ kind: 'none' });
         } catch (err: unknown) {
           setError(err instanceof Error ? err.message : 'Чек не знайдено');
           throw err;
@@ -202,9 +249,38 @@ export function SplitProvider({ children }: { children: ReactNode }) {
   const removeSplit = useCallback(
     (id: number) =>
       enqueue(async () => {
-        await apply(await deleteSplit(id));
+        const next = await deleteSplit(id);
+        await apply(next);
+        if (next && needsGroupSetup({ itemCount: next.items.length, peopleCount: next.participants.length })) {
+          const previous = await previousPeopleNames(next.id);
+          const setup = groupSetupForNewSplit(previous);
+          setGroupSetup(
+            setup.kind === 'choose' ? setup : { kind: 'create', canReuse: false, previousNames: [] },
+          );
+        } else {
+          setGroupSetup({ kind: 'none' });
+        }
       }),
     [apply, enqueue],
+  );
+  const reusePreviousGroup = useCallback(
+    () =>
+      withSplit(async (current) => {
+        const names = groupSetup.kind === 'choose' || groupSetup.kind === 'create' ? groupSetup.previousNames : [];
+        const next = await replaceParticipants(current.id, names);
+        setGroupSetup({ kind: 'none' });
+        return next;
+      }),
+    [groupSetup, withSplit],
+  );
+  const saveGroup = useCallback(
+    (names: string[]) =>
+      withSplit(async (current) => {
+        const next = await replaceParticipants(current.id, names);
+        setGroupSetup({ kind: 'none' });
+        return next;
+      }),
+    [withSplit],
   );
 
   const value = useMemo<SplitContextValue>(
@@ -215,8 +291,11 @@ export function SplitProvider({ children }: { children: ReactNode }) {
       settlement,
       history,
       error,
+      groupSetup,
       loadExample,
       importReceipt,
+      reusePreviousGroup,
+      saveGroup,
       saveAssignment,
       addItem,
       removeItem,
@@ -236,8 +315,11 @@ export function SplitProvider({ children }: { children: ReactNode }) {
       settlement,
       history,
       error,
+      groupSetup,
       loadExample,
       importReceipt,
+      reusePreviousGroup,
+      saveGroup,
       saveAssignment,
       addItem,
       removeItem,

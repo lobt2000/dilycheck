@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GroupSheet } from './src/components/GroupSheet';
 import { t } from './src/i18n/uk';
 import type { RootStackParamList, RootTabParamList } from './src/navigation';
 import { CheckScreen } from './src/screens/CheckScreen';
@@ -24,40 +25,43 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 function Tabs() {
   const { colors } = useTheme();
   return (
-    <Tab.Navigator
-      screenOptions={({ route }) => ({
-        headerShown: false,
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.muted,
-        tabBarIcon: ({ color, size, focused }) => {
-          const icons = {
-            Check: focused ? 'receipt' : 'receipt-outline',
-            People: focused ? 'people' : 'people-outline',
-            Summary: focused ? 'pie-chart' : 'pie-chart-outline',
-          } as const;
-          const name = icons[route.name];
-          return (
-            <View
-              style={{
-                minWidth: 56,
-                height: 32,
-                borderRadius: 16,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: focused ? colors.surfaceAlt : 'transparent',
-              }}
-            >
-              <Ionicons name={name} size={size} color={color} />
-            </View>
-          );
-        },
-      })}
-    >
-      <Tab.Screen name="Check" component={CheckScreen} options={{ title: t.tabs.check }} />
-      <Tab.Screen name="People" component={PeopleScreen} options={{ title: t.tabs.people }} />
-      <Tab.Screen name="Summary" component={SummaryScreen} options={{ title: t.tabs.summary }} />
-    </Tab.Navigator>
+    <View style={{ flex: 1 }}>
+      <Tab.Navigator
+        screenOptions={({ route }) => ({
+          headerShown: false,
+          tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
+          tabBarActiveTintColor: colors.accent,
+          tabBarInactiveTintColor: colors.muted,
+          tabBarIcon: ({ color, size, focused }) => {
+            const icons = {
+              Check: focused ? 'receipt' : 'receipt-outline',
+              People: focused ? 'people' : 'people-outline',
+              Summary: focused ? 'pie-chart' : 'pie-chart-outline',
+            } as const;
+            const name = icons[route.name];
+            return (
+              <View
+                style={{
+                  minWidth: 56,
+                  height: 32,
+                  borderRadius: 16,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: focused ? colors.surfaceAlt : 'transparent',
+                }}
+              >
+                <Ionicons name={name} size={size} color={color} />
+              </View>
+            );
+          },
+        })}
+      >
+        <Tab.Screen name="Check" component={CheckScreen} options={{ title: t.tabs.check }} />
+        <Tab.Screen name="People" component={PeopleScreen} options={{ title: t.tabs.people }} />
+        <Tab.Screen name="Summary" component={SummaryScreen} options={{ title: t.tabs.summary }} />
+      </Tab.Navigator>
+      <GroupSheet />
+    </View>
   );
 }
 

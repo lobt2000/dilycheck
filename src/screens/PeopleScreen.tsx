@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { TabScreen } from '../components/TabScreen';
 import { t } from '../i18n/uk';
 import { useSplit } from '../state/SplitContext';
@@ -30,7 +30,8 @@ export function PeopleScreen() {
 
   return (
     <TabScreen withImport>
-      <ScrollView contentContainerStyle={styles.list}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
         <View style={[styles.addCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.addTitle, { color: colors.text }]}>{t.addPerson}</Text>
           <View style={styles.addRow}>
@@ -98,7 +99,8 @@ export function PeopleScreen() {
             </Pressable>
           </View>
         ))}
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </TabScreen>
   );
 }
