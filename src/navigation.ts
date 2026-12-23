@@ -10,6 +10,7 @@ export type RootStackParamList = {
   Scan: undefined;
   Lookup: { payload: string };
   History: { from: 'home' | 'split' };
+  Trip: { splitIds: number[] };
 };
 
 export function enterSplitWorkspace(navigation: {

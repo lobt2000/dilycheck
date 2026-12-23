@@ -1,6 +1,9 @@
+import { getDocumentAsync } from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n/uk';
+import { parseCsv } from '../import/csv';
 import { parseFiscalQr } from '../import/qr';
 import { fuelReceipt, type FuelTrip } from '../split/fuel';
 import { parseMoneyToKop, parseQty } from '../split/money';
@@ -40,7 +43,7 @@ export function ImportSheet({
       void action();
       return;
     }
-    confirmAction(t.replaceConfirm, undefined, 'Замінити', () => void action());
+    confirmAction(t.replaceConfirm, undefined, t.replace, () => void action());
   };
 
   const run = async (action: () => Promise<boolean | void>) => {
@@ -52,7 +55,7 @@ export function ImportSheet({
       onClose();
       onImported?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не вдалося імпортувати');
+      setError(err instanceof Error ? err.message : t.importFailed);
     } finally {
       setBusy(false);
     }
@@ -61,6 +64,22 @@ export function ImportSheet({
   const closeImport = () => {
     setFuelOpen(false);
     onClose();
+  };
+
+  // Pick and parse first, so cancelling the picker or a bad file never asks to replace the receipt.
+  const importCsv = async () => {
+    setError(null);
+    try {
+      const picked = await getDocumentAsync({
+        type: ['text/csv', 'text/comma-separated-values', 'text/plain', 'application/vnd.ms-excel'],
+        copyToCacheDirectory: true,
+      });
+      if (picked.canceled || picked.assets.length === 0) return;
+      const receipt = parseCsv(await new File(picked.assets[0].uri).text());
+      confirmReplace(() => run(() => importReceipt(receipt, 'csv')));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.csvFailed);
+    }
   };
 
   const splitFuel = (trip: FuelTrip) => {
@@ -85,6 +104,8 @@ export function ImportSheet({
           placeholder={t.paste}
           placeholderTextColor={colors.muted}
           autoFocus={false}
+          autoCapitalize="none"
+          autoCorrect={false}
           style={[styles.input, { color: colors.text, borderColor: colors.border }]}
         />
         <Pressable
@@ -96,12 +117,12 @@ export function ImportSheet({
               onClose();
               onLookup(next);
             } catch (err) {
-              setError(err instanceof Error ? err.message : 'Не вдалося імпортувати');
+              setError(err instanceof Error ? err.message : t.importFailed);
             }
           }}
           style={[styles.btn, { backgroundColor: colors.accentSoft }]}
         >
-          <Text style={{ color: colors.accent, fontWeight: '800' }}>Завантажити чек</Text>
+          <Text style={{ color: colors.accent, fontWeight: '800' }}>{t.loadReceipt}</Text>
         </Pressable>
         <Pressable
           disabled={busy}
@@ -110,11 +131,20 @@ export function ImportSheet({
         >
           <Text style={{ color: colors.accent, fontWeight: '800' }}>{t.fuel}</Text>
         </Pressable>
+        <Pressable
+          disabled={busy}
+          onPress={() => void importCsv()}
+          accessibilityHint={t.csvHint}
+          style={[styles.btn, { backgroundColor: colors.accentSoft }]}
+        >
+          <Text style={{ color: colors.accent, fontWeight: '800' }}>{t.importCsv}</Text>
+          <Text style={{ color: colors.muted, fontSize: 11 }}>{t.csvHint}</Text>
+        </Pressable>
         <Text style={{ color: colors.text, fontWeight: '800' }}>{t.manual}</Text>
         <TextInput
           value={name}
           onChangeText={setName}
-          placeholder="Назва"
+          placeholder={t.itemName}
           placeholderTextColor={colors.muted}
           autoFocus={false}
           style={[styles.input, { color: colors.text, borderColor: colors.border }]}
@@ -123,24 +153,27 @@ export function ImportSheet({
           <TextInput
             value={qty}
             onChangeText={setQty}
-            placeholder="К-сть"
+            placeholder={t.itemQty}
             placeholderTextColor={colors.muted}
+            keyboardType="decimal-pad"
             autoFocus={false}
             style={[styles.input, styles.flex, { color: colors.text, borderColor: colors.border }]}
           />
           <TextInput
             value={price}
             onChangeText={setPrice}
-            placeholder="Ціна"
+            placeholder={t.itemPrice}
             placeholderTextColor={colors.muted}
+            keyboardType="decimal-pad"
             autoFocus={false}
             style={[styles.input, styles.flex, { color: colors.text, borderColor: colors.border }]}
           />
           <TextInput
             value={discount}
             onChangeText={setDiscount}
-            placeholder="Знижка"
+            placeholder={t.itemDiscount}
             placeholderTextColor={colors.muted}
+            keyboardType="decimal-pad"
             autoFocus={false}
             style={[styles.input, styles.flex, { color: colors.text, borderColor: colors.border }]}
           />
@@ -148,7 +181,7 @@ export function ImportSheet({
         <Pressable
           onPress={() =>
             run(async () => {
-              if (!name.trim()) throw new Error('Вкажіть назву');
+              if (!name.trim()) throw new Error(t.nameRequired);
               await addItem({
                 name: name.trim(),
                 qty: parseQty(qty),
@@ -159,7 +192,7 @@ export function ImportSheet({
           }
           style={[styles.btn, { backgroundColor: colors.surfaceAlt }]}
         >
-          <Text style={{ color: colors.text, fontWeight: '800' }}>Додати в чек</Text>
+          <Text style={{ color: colors.text, fontWeight: '800' }}>{t.addToReceipt}</Text>
         </Pressable>
         <Pressable onPress={() => confirmReplace(() => run(loadExample))}>
           <Text style={{ color: colors.accent, textAlign: 'center' }}>{t.loadExample}</Text>

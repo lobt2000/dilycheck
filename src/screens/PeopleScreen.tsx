@@ -1,19 +1,27 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Avatar } from '../components/Avatar';
 import { TabScreen } from '../components/TabScreen';
 import { t } from '../i18n/uk';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
 import { radius, spacing } from '../theme';
-import { confirmAction } from '../ui/confirm';
 
 export function PeopleScreen() {
   const { colors } = useTheme();
-  const { split, addPerson, renamePerson, removePerson } = useSplit();
+  const { split, addPerson, renamePerson, removePerson, saveGroupAs } = useSplit();
   const [name, setName] = useState('');
+  const [groupName, setGroupName] = useState('');
+  const [groupSaved, setGroupSaved] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const people = split?.participants ?? [];
+  const submitName = () => {
+    const next = name.trim();
+    if (!next) return;
+    void addPerson(next);
+    setName('');
+  };
   const personalCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of split?.items ?? []) {
@@ -40,14 +48,12 @@ export function PeopleScreen() {
               onChangeText={setName}
               placeholder={t.nameExample}
               placeholderTextColor={colors.muted}
+              onSubmitEditing={submitName}
+              returnKeyType="done"
               style={[styles.input, { color: colors.text, backgroundColor: colors.bg, borderColor: colors.border }]}
             />
             <Pressable
-              onPress={() => {
-                if (!name.trim()) return;
-                void addPerson(name.trim());
-                setName('');
-              }}
+              onPress={submitName}
               style={[styles.addBtn, { backgroundColor: colors.hero }]}
             >
               <Ionicons name="person-add-outline" size={16} color={colors.onHero} />
@@ -65,9 +71,7 @@ export function PeopleScreen() {
 
         {people.map((person) => (
           <View key={person.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <View style={[styles.avatar, { backgroundColor: person.color }]}>
-              <Text style={{ fontWeight: '800', color: colors.text }}>{person.name.slice(0, 1)}</Text>
-            </View>
+            <Avatar name={person.name} color={person.color} textColor={colors.text} size={40} />
             <View style={{ flex: 1 }}>
               {editingId === person.id ? (
                 <TextInput
@@ -90,15 +94,48 @@ export function PeopleScreen() {
               </Text>
             </View>
             <Pressable
-              onPress={() =>
-                confirmAction(t.deletePerson, person.name, 'Видалити', () => void removePerson(person.id))
-              }
+              onPress={() => void removePerson(person.id)}
               hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`${t.delete}: ${person.name}`}
             >
               <Ionicons name="trash-outline" size={18} color={colors.muted} />
             </Pressable>
           </View>
         ))}
+
+        {people.length > 1 ? (
+          <View style={[styles.addCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.addTitle, { color: colors.text }]}>{t.saveAsGroup}</Text>
+            <View style={styles.addRow}>
+              <TextInput
+                value={groupName}
+                onChangeText={(value) => {
+                  setGroupName(value);
+                  setGroupSaved(false);
+                }}
+                placeholder={t.savedGroups}
+                placeholderTextColor={colors.muted}
+                style={[styles.input, { color: colors.text, backgroundColor: colors.bg, borderColor: colors.border }]}
+              />
+              <Pressable
+                disabled={!groupName.trim()}
+                onPress={() => {
+                  void saveGroupAs(groupName, people.map((person) => person.name)).then(() => {
+                    setGroupName('');
+                    setGroupSaved(true);
+                  });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={t.saveAsGroup}
+                style={[styles.addBtn, { backgroundColor: groupName.trim() ? colors.hero : colors.border }]}
+              >
+                <Ionicons name="bookmark-outline" size={16} color={colors.onHero} />
+              </Pressable>
+            </View>
+            {groupSaved ? <Text style={{ color: colors.accent }}>{t.groupSaved}</Text> : null}
+          </View>
+        ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </TabScreen>
@@ -128,5 +165,4 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
   },
-  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
 });

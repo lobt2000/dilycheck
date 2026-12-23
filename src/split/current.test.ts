@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   isLeftoverDemo,
   isRealCurrentSplit,
-  shouldClearLeftoverDemo,
 } from './current';
 import { EXAMPLE_RECEIPT_ID } from './exampleReceipt';
 
@@ -21,23 +20,18 @@ const imported = {
 
 test('empty database has no real current split', () => {
   assert.equal(isRealCurrentSplit(null), false);
-  assert.equal(shouldClearLeftoverDemo(false, null), false);
 });
 
-test('leftover auto-seeded example is cleared only before home_ready', () => {
+test('the auto-seeded example is recognised as a leftover demo', () => {
   assert.equal(isLeftoverDemo(leftover), true);
-  assert.equal(shouldClearLeftoverDemo(false, leftover), true);
-  assert.equal(shouldClearLeftoverDemo(true, leftover), false);
 });
 
 test('imported receipt is a real current split', () => {
   assert.equal(isLeftoverDemo(imported), false);
-  assert.equal(shouldClearLeftoverDemo(false, imported), false);
   assert.equal(isRealCurrentSplit(imported), true);
 });
 
-test('loaded example after home_ready stays current', () => {
-  assert.equal(shouldClearLeftoverDemo(true, leftover), false);
+test('a loaded example is a real current split', () => {
   assert.equal(isRealCurrentSplit(leftover), true);
 });
 

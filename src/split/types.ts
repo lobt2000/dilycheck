@@ -33,6 +33,8 @@ export type PersonTotal = {
   name: string;
   sharedKop: number;
   personalKop: number;
+  /** Tip share, included in totalKop. */
+  tipKop: number;
   totalKop: number;
   personalNames: string[];
   personalItems: PersonItem[];
@@ -42,6 +44,11 @@ export type SplitResult = {
   people: PersonTotal[];
   sharedKop: number;
   personalKop: number;
+  /** Items only. */
+  subtotalKop: number;
+  tipPercent: number;
+  tipKop: number;
+  /** Items plus tip. */
   totalKop: number;
 };
 
@@ -51,6 +58,7 @@ export type Debt = {
   toId: string;
   toName: string;
   amountKop: number;
+  paid: boolean;
 };
 
 export type Settlement = {
@@ -58,4 +66,6 @@ export type Settlement = {
   payerName: string;
   debts: Debt[];
   debtKop: number;
+  /** Debts not yet marked paid. */
+  remainingKop: number;
 };

@@ -1,15 +1,33 @@
 import type { Participant, PersonTotal, Settlement, SplitItem, SplitResult } from './types';
 
+/** One person's message: what they owe and to whom. */
+export function personMessage(
+  person: PersonTotal,
+  formatKopPlain: (kop: number) => string,
+  payerName: string | null,
+  jarUrl: string | null,
+): string {
+  const lines = [`${person.name}, твоя частка за чек: ${formatKopPlain(person.totalKop)} ₴`];
+  if (payerName && payerName !== person.name) lines.push(`Переказати: ${payerName}`);
+  if (jarUrl?.trim()) lines.push(jarUrl.trim());
+  return lines.join('\n');
+}
+
 function allocate(totalKop: number, weights: number[]): number[] {
   const sum = weights.reduce((acc, weight) => acc + weight, 0);
   if (sum <= 0) {
     throw new Error('Немає часток для розподілу');
   }
-  const floors = weights.map((weight) => Math.floor((totalKop * weight) / sum));
-  let leftover = totalKop - floors.reduce((acc, value) => acc + value, 0);
-  const result = [...floors];
-  for (let index = 0; leftover > 0; index = (index + 1) % result.length) {
-    result[index] += 1;
+  const exact = weights.map((weight) => (totalKop * weight) / sum);
+  const result = exact.map(Math.floor);
+  let leftover = totalKop - result.reduce((acc, value) => acc + value, 0);
+  // Largest remainder first; ties keep participant order. Zero weights never get a kopeck.
+  const order = exact
+    .map((value, index) => ({ index, remainder: value - result[index] }))
+    .filter(({ index }) => weights[index] > 0)
+    .sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (let i = 0; leftover > 0; i = (i + 1) % order.length) {
+    result[order[i].index] += 1;
     leftover -= 1;
   }
   return result;
@@ -50,7 +68,32 @@ export function equalShareKop(totalKop: number, count: number): number {
   return Math.round(totalKop / count);
 }
 
-export function calculateSplit(participants: Participant[], items: SplitItem[]): SplitResult {
+/** What each participant pays for one item, in participant order. Empty when nobody is assigned. */
+export function itemShareAmounts(item: SplitItem, participants: Participant[]): Map<string, number> {
+  const amounts = new Map<string, number>();
+  if (participants.length === 0) return amounts;
+  let weights: { ids: string[]; weights: number[] };
+  try {
+    weights = itemWeights(item, participants);
+  } catch {
+    return amounts;
+  }
+  if (weights.weights.reduce((acc, weight) => acc + weight, 0) <= 0) return amounts;
+  const parts = allocate(item.lineTotalKop, weights.weights);
+  weights.ids.forEach((id, index) => amounts.set(id, parts[index]));
+  return amounts;
+}
+
+export function tipKopFor(baseKop: number, tipPercent: number): number {
+  if (!(tipPercent > 0) || baseKop <= 0) return 0;
+  return Math.round((baseKop * tipPercent) / 100);
+}
+
+export function formatPercent(value: number): string {
+  return String(Math.round(value * 100) / 100).replace('.', ',');
+}
+
+export function calculateSplit(participants: Participant[], items: SplitItem[], tipPercent = 0): SplitResult {
   if (participants.length === 0) {
     throw new Error('Додайте хоча б одного учасника');
   }
@@ -63,6 +106,7 @@ export function calculateSplit(participants: Participant[], items: SplitItem[]):
         name: person.name,
         sharedKop: 0,
         personalKop: 0,
+        tipKop: 0,
         totalKop: 0,
         personalNames: [],
         personalItems: [],
@@ -112,29 +156,47 @@ export function calculateSplit(participants: Participant[], items: SplitItem[]):
     if (person) ordered.push(person);
   }
 
+  // Tips follow what each person ordered, so a big order tips more.
+  let tipKop = tipKopFor(totalKop, tipPercent);
+  const subtotals = ordered.map((person) => Math.max(0, person.totalKop));
+  if (tipKop > 0 && subtotals.some((value) => value > 0)) {
+    const tipParts = allocate(tipKop, subtotals);
+    ordered.forEach((person, index) => {
+      person.tipKop = tipParts[index];
+      person.totalKop += tipParts[index];
+    });
+  } else {
+    tipKop = 0;
+  }
+
   return {
     people: ordered,
     sharedKop,
     personalKop,
-    totalKop,
+    subtotalKop: totalKop,
+    tipPercent: tipKop > 0 ? tipPercent : 0,
+    tipKop,
+    totalKop: totalKop + tipKop,
   };
 }
 
 export function chatSummary(
-  people: PersonTotal[],
-  totalKop: number,
+  result: SplitResult,
   jarUrl: string | null,
   formatKopPlain: (kop: number) => string,
   settlement?: Settlement | null,
 ): string {
-  const lines = [`ДілиЧек · ${formatKopPlain(totalKop)} ₴`];
-  for (const person of people) {
+  const lines = [`ДілиЧек · ${formatKopPlain(result.totalKop)} ₴`];
+  if (result.tipKop > 0) {
+    lines.push(`Чайові ${formatPercent(result.tipPercent)}% — ${formatKopPlain(result.tipKop)} ₴`);
+  }
+  for (const person of result.people) {
     lines.push(`${person.name} — ${formatKopPlain(person.totalKop)} ₴`);
   }
   if (settlement) {
-    lines.push(`${settlement.payerName} заплатив чек`);
+    lines.push(`Платник: ${settlement.payerName}`);
     for (const debt of settlement.debts) {
-      lines.push(`${debt.fromName} → ${debt.toName} ${formatKopPlain(debt.amountKop)} ₴`);
+      lines.push(`${debt.fromName} → ${debt.toName} ${formatKopPlain(debt.amountKop)} ₴${debt.paid ? ' ✓' : ''}`);
     }
   }
   if (jarUrl?.trim()) lines.push(jarUrl.trim());

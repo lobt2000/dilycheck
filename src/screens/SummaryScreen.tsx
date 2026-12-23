@@ -1,14 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Avatar } from '../components/Avatar';
 import { TabScreen } from '../components/TabScreen';
 import { t } from '../i18n/uk';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
-import { chatSummary } from '../split/calculate';
+import { chatSummary, formatPercent, personMessage } from '../split/calculate';
 import { formatKop, formatKopPlain } from '../split/money';
+import type { PersonTotal } from '../split/types';
 import { radius, spacing } from '../theme';
+
+const TIP_PRESETS = [0, 5, 10, 15];
 
 function peopleLabel(count: number) {
   const mod10 = count % 10;
@@ -18,11 +22,20 @@ function peopleLabel(count: number) {
   return `${count} учасників`;
 }
 
+function parsePercent(input: string): number | null {
+  const normalized = input.trim().replace(',', '.').replace('%', '');
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(normalized)) return null;
+  const value = Number(normalized);
+  return value <= 100 ? value : null;
+}
+
 export function SummaryScreen() {
   const { colors } = useTheme();
-  const { split, result, settlement, updateJar, updatePayer } = useSplit();
+  const { split, result, settlement, updateJar, updatePayer, updateTip, markDebtPaid } = useSplit();
   const [jarOpen, setJarOpen] = useState(false);
   const [jar, setJar] = useState(split?.jarUrl ?? '');
+  const [tipOpen, setTipOpen] = useState(false);
+  const [tipDraft, setTipDraft] = useState('');
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,12 +55,26 @@ export function SummaryScreen() {
     [result],
   );
 
+  const tipPercent = split?.tipPercent ?? 0;
+  const customTip = tipPercent > 0 && !TIP_PRESETS.includes(tipPercent);
+  const jarUrl = split?.jarUrl ?? null;
+  const payerName = settlement?.payerName ?? null;
+
+  const summaryText = () => (result ? chatSummary(result, jarUrl, formatKopPlain, settlement) : '');
+
   const copyChat = async () => {
     if (!result) return;
-    await Clipboard.setStringAsync(
-      chatSummary(result.people, result.totalKop, split?.jarUrl ?? null, formatKopPlain, settlement),
-    );
+    await Clipboard.setStringAsync(summaryText());
     setToast(t.chatCopied);
+  };
+
+  const shareChat = async () => {
+    if (!result) return;
+    await Share.share({ message: summaryText() });
+  };
+
+  const sharePerson = async (person: PersonTotal) => {
+    await Share.share({ message: personMessage(person, formatKopPlain, payerName, jarUrl) });
   };
 
   const copyJar = async (url: string) => {
@@ -64,6 +91,8 @@ export function SummaryScreen() {
     }
     await copyJar(url);
   };
+
+  const tipValue = parsePercent(tipDraft);
 
   return (
     <TabScreen>
@@ -87,13 +116,31 @@ export function SummaryScreen() {
               <Text style={[styles.tileLabel, { color: colors.onHero }]}>{t.personalGoods}</Text>
               <Text style={[styles.tileValue, { color: colors.onHero }]}>{formatKop(result?.personalKop ?? 0)}</Text>
             </View>
+            {result && result.tipKop > 0 ? (
+              <View style={[styles.tile, { backgroundColor: colors.heroTile }]}>
+                <Text style={[styles.tileLabel, { color: colors.onHero }]}>{t.tips}</Text>
+                <Text style={[styles.tileValue, { color: colors.onHero }]}>{formatKop(result.tipKop)}</Text>
+              </View>
+            ) : null}
           </View>
         </View>
 
         <View style={styles.actions}>
-          <Pressable onPress={() => void copyChat()} style={[styles.action, { backgroundColor: colors.accentSoft }]}>
+          <Pressable
+            onPress={() => void copyChat()}
+            accessibilityRole="button"
+            style={[styles.action, { backgroundColor: colors.accentSoft }]}
+          >
             <Ionicons name="copy-outline" size={16} color={colors.accent} />
             <Text style={{ color: colors.accent, fontWeight: '800' }}>{t.chatText}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => void shareChat()}
+            accessibilityRole="button"
+            accessibilityLabel={t.share}
+            style={[styles.iconAction, { backgroundColor: colors.accentSoft }]}
+          >
+            <Ionicons name="share-social-outline" size={18} color={colors.accent} />
           </Pressable>
           <Pressable
             onPress={() => void onBank()}
@@ -101,6 +148,7 @@ export function SummaryScreen() {
               setJar(split?.jarUrl ?? '');
               setJarOpen(true);
             }}
+            accessibilityRole="button"
             style={[styles.action, { backgroundColor: colors.bank }]}
           >
             <Ionicons name="wallet-outline" size={16} color={colors.bankText} />
@@ -121,6 +169,53 @@ export function SummaryScreen() {
           </Pressable>
         ) : null}
 
+        {split && split.items.length > 0 ? (
+          <View style={styles.payerBlock}>
+            <View style={styles.sectionRow}>
+              <Text style={[styles.section, { color: colors.text }]}>{t.tips}</Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>{t.tipsNote}</Text>
+            </View>
+            <View style={styles.chips}>
+              {TIP_PRESETS.map((percent) => {
+                const on = tipPercent === percent;
+                return (
+                  <Pressable
+                    key={percent}
+                    onPress={() => void updateTip(percent)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    style={[
+                      styles.tipChip,
+                      { backgroundColor: on ? colors.accentSoft : colors.surface, borderColor: on ? colors.accent : colors.border },
+                    ]}
+                  >
+                    <Text style={{ color: colors.text, fontWeight: '700' }}>{percent}%</Text>
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                onPress={() => {
+                  setTipDraft(customTip ? formatPercent(tipPercent) : '');
+                  setTipOpen(true);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: customTip }}
+                style={[
+                  styles.tipChip,
+                  {
+                    backgroundColor: customTip ? colors.accentSoft : colors.surface,
+                    borderColor: customTip ? colors.accent : colors.border,
+                  },
+                ]}
+              >
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  {customTip ? `${formatPercent(tipPercent)}%` : t.tipCustom}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
         {(split?.participants.length ?? 0) > 0 ? (
           <View style={styles.payerBlock}>
             <Text style={[styles.section, { color: colors.text }]}>{t.whoPaid}</Text>
@@ -131,6 +226,8 @@ export function SummaryScreen() {
                   <Pressable
                     key={person.id}
                     onPress={() => void updatePayer(on ? null : person.id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
                     style={[
                       styles.chip,
                       {
@@ -139,9 +236,7 @@ export function SummaryScreen() {
                       },
                     ]}
                   >
-                    <View style={[styles.chipAvatar, { backgroundColor: person.color }]}>
-                      <Text style={{ fontWeight: '800', color: colors.text }}>{person.name.slice(0, 1)}</Text>
-                    </View>
+                    <Avatar name={person.name} color={person.color} textColor={colors.text} size={28} />
                     <Text style={{ color: colors.text, fontWeight: '700' }}>{person.name}</Text>
                   </Pressable>
                 );
@@ -150,19 +245,47 @@ export function SummaryScreen() {
           </View>
         ) : null}
 
-        {settlement ? (
+        {settlement && settlement.debts.length > 0 ? (
           <View style={styles.payerBlock}>
-            <Text style={[styles.section, { color: colors.text }]}>{t.whoOwes}</Text>
+            <View style={styles.sectionRow}>
+              <Text style={[styles.section, { color: colors.text }]}>{t.whoOwes}</Text>
+              <Text style={{ color: settlement.remainingKop === 0 ? colors.accent : colors.muted, fontWeight: '700' }}>
+                {settlement.remainingKop === 0
+                  ? t.allPaid
+                  : `${t.debtRemaining}: ${formatKop(settlement.remainingKop)}`}
+              </Text>
+            </View>
+            <Text style={{ color: colors.muted, fontSize: 12 }}>{t.markPaidHint}</Text>
             {settlement.debts.map((debt) => (
-              <View
+              <Pressable
                 key={`${debt.fromId}-${debt.toId}`}
-                style={[styles.debtRow, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                onPress={() => void markDebtPaid(debt.fromId, !debt.paid)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: debt.paid }}
+                style={[
+                  styles.debtRow,
+                  { backgroundColor: colors.surface, borderColor: debt.paid ? colors.accent : colors.border },
+                ]}
               >
-                <Text style={{ color: colors.text, flex: 1, fontWeight: '700' }}>
+                <Ionicons
+                  name={debt.paid ? 'checkmark-circle' : 'ellipse-outline'}
+                  size={20}
+                  color={debt.paid ? colors.accent : colors.muted}
+                />
+                <Text
+                  style={{
+                    color: debt.paid ? colors.muted : colors.text,
+                    flex: 1,
+                    fontWeight: '700',
+                    textDecorationLine: debt.paid ? 'line-through' : 'none',
+                  }}
+                >
                   {debt.fromName} → {debt.toName}
                 </Text>
-                <Text style={{ color: colors.accent, fontWeight: '800' }}>{formatKop(debt.amountKop)}</Text>
-              </View>
+                <Text style={{ color: debt.paid ? colors.muted : colors.accent, fontWeight: '800' }}>
+                  {debt.paid ? t.debtPaid : formatKop(debt.amountKop)}
+                </Text>
+              </Pressable>
             ))}
           </View>
         ) : null}
@@ -174,9 +297,7 @@ export function SummaryScreen() {
           return (
             <View key={person.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <View style={styles.personRow}>
-                <View style={[styles.avatar, { backgroundColor: stored?.color ?? colors.accentSoft }]}>
-                  <Text style={[styles.avatarText, { color: colors.text }]}>{person.name.slice(0, 1)}</Text>
-                </View>
+                <Avatar name={person.name} color={stored?.color ?? colors.accentSoft} textColor={colors.text} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.name, { color: colors.text }]}>{person.name}</Text>
                   {split?.payerId === person.id ? (
@@ -184,14 +305,22 @@ export function SummaryScreen() {
                   ) : null}
                 </View>
                 <Text style={[styles.due, { color: colors.accent }]}>{formatKop(person.totalKop)}</Text>
+                <Pressable
+                  onPress={() => void sharePerson(person)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.sharePerson(person.name)}
+                >
+                  <Ionicons name="paper-plane-outline" size={18} color={colors.muted} />
+                </Pressable>
               </View>
               <View style={[styles.breakdown, { backgroundColor: colors.bg }]}>
                 <View style={styles.line}>
                   <Text style={{ color: colors.muted, flex: 1 }}>{t.sharedPart}</Text>
                   <Text style={{ color: colors.text, fontWeight: '700' }}>{formatKop(person.sharedKop)}</Text>
                 </View>
-                {person.personalItems.map((item) => (
-                  <View key={`${person.id}-${item.name}`} style={styles.line}>
+                {person.personalItems.map((item, index) => (
+                  <View key={`${person.id}-${index}`} style={styles.line}>
                     <View style={[styles.mark, { backgroundColor: colors.accent }]} />
                     <Text style={{ color: colors.muted, flex: 1 }} numberOfLines={1}>
                       {item.name}
@@ -199,6 +328,12 @@ export function SummaryScreen() {
                     <Text style={{ color: colors.text, fontWeight: '700' }}>{formatKop(item.amountKop)}</Text>
                   </View>
                 ))}
+                {person.tipKop > 0 ? (
+                  <View style={styles.line}>
+                    <Text style={{ color: colors.muted, flex: 1 }}>{t.tips}</Text>
+                    <Text style={{ color: colors.text, fontWeight: '700' }}>{formatKop(person.tipKop)}</Text>
+                  </View>
+                ) : null}
               </View>
             </View>
           );
@@ -223,6 +358,8 @@ export function SummaryScreen() {
               placeholder="https://"
               placeholderTextColor={colors.muted}
               autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
               style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.bg }]}
             />
             <Pressable
@@ -242,6 +379,32 @@ export function SummaryScreen() {
         </Pressable>
       </Modal>
 
+      <Modal visible={tipOpen} transparent animationType="fade" onRequestClose={() => setTipOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setTipOpen(false)}>
+          <Pressable style={[styles.sheet, { backgroundColor: colors.surface }]} onPress={() => undefined}>
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>{t.tips}, %</Text>
+            <TextInput
+              value={tipDraft}
+              onChangeText={setTipDraft}
+              placeholder="12,5"
+              placeholderTextColor={colors.muted}
+              keyboardType="decimal-pad"
+              autoFocus
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.bg }]}
+            />
+            <Pressable
+              disabled={tipValue == null}
+              onPress={() => {
+                if (tipValue == null) return;
+                void updateTip(tipValue).then(() => setTipOpen(false));
+              }}
+              style={[styles.save, { backgroundColor: tipValue == null ? colors.border : colors.accent }]}
+            >
+              <Text style={{ color: colors.onAccent, fontWeight: '800' }}>{t.save}</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </TabScreen>
   );
 }
@@ -269,7 +432,9 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 10,
   },
+  iconAction: { width: 48, minHeight: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   section: { fontSize: 16, fontWeight: '800', marginTop: spacing.xs },
+  sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
   payerBlock: { gap: spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chip: {
@@ -281,7 +446,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 10,
   },
-  chipAvatar: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  tipChip: { borderWidth: 1, borderRadius: radius.pill, paddingVertical: 8, paddingHorizontal: 14 },
   debtRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -293,8 +458,6 @@ const styles = StyleSheet.create({
   },
   card: { borderRadius: 22, borderWidth: 1, padding: spacing.md, gap: spacing.sm },
   personRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  avatar: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontWeight: '800' },
   name: { fontSize: 18, fontWeight: '800' },
   due: { fontSize: 18, fontWeight: '800' },
   breakdown: { borderRadius: radius.md, padding: spacing.sm, gap: 6 },

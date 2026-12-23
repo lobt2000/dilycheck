@@ -7,9 +7,10 @@ import {
   exampleItems,
   exampleParticipants,
 } from '../split/exampleReceipt';
-import { isRealCurrentSplit, shouldClearLeftoverDemo } from '../split/current';
-import { isSeededExampleGroup, namesForNewSplit, uniquePersonNames } from '../split/group';
+import { isRealCurrentSplit } from '../split/current';
+import { isSeededExampleGroup, uniquePersonNames } from '../split/group';
 import type { SplitItem, SplitMode } from '../split/types';
+import { tipKopFor } from '../split/calculate';
 import { getDb } from './database';
 
 export type StoredParticipant = {
@@ -28,10 +29,21 @@ export type ActiveSplit = {
   jarUrl: string | null;
   warning: string | null;
   payerId: string | null;
+  /** Item total when the receipt was imported; lets the UI flag later edits. */
+  receiptTotalKop: number;
+  tipPercent: number;
+  /** Participants who already paid the payer back. */
+  paidIds: string[];
   createdAt: string;
   updatedAt: string;
   participants: StoredParticipant[];
   items: SplitItem[];
+};
+
+export type SavedGroup = {
+  id: number;
+  name: string;
+  names: string[];
 };
 
 export type HistorySplit = {
@@ -45,6 +57,7 @@ export type HistorySplit = {
   payerName: string | null;
   peopleNames: string[];
   isActive: boolean;
+  source: string;
 };
 
 function nowIso() {
@@ -121,11 +134,16 @@ async function readActiveSplitId(db: SQLiteDatabase): Promise<number> {
   return Number((await getMeta(db, 'active_split_id')) ?? 0);
 }
 
-function clonePeople(people: { name: string }[]) {
-  return people.map((person) => ({ id: newId('person'), name: person.name }));
+/** Next sort position; COUNT(*) would reuse a position (and avatar color) after a delete. */
+async function nextSortOrder(db: SQLiteDatabase, table: 'items' | 'participants', splitId: number): Promise<number> {
+  const row = await db.getFirstAsync<{ n: number | null }>(
+    `SELECT MAX(sort_order) + 1 as n FROM ${table} WHERE split_id = ?`,
+    splitId,
+  );
+  return row?.n ?? 0;
 }
 
-async function readSplit(splitId: number): Promise<ActiveSplit> {
+export async function readSplit(splitId: number): Promise<ActiveSplit> {
   const db = await getDb();
   const split = await db.getFirstAsync<{
     id: number;
@@ -136,16 +154,19 @@ async function readSplit(splitId: number): Promise<ActiveSplit> {
     jar_url: string | null;
     warning: string | null;
     payer_id: string | null;
+    total_kop: number;
+    tip_percent: number;
     created_at: string;
     updated_at: string;
   }>(
-    `SELECT id, title, receipt_id, bought_at, source, jar_url, warning, payer_id, created_at, updated_at
+    `SELECT id, title, receipt_id, bought_at, source, jar_url, warning, payer_id, total_kop, tip_percent,
+            created_at, updated_at
      FROM splits WHERE id = ?`,
     splitId,
   );
   if (!split) throw new Error('Чек не знайдено');
 
-  const [participants, items, shares] = await Promise.all([
+  const [participants, items, shares, payments] = await Promise.all([
     db.getAllAsync<{
       id: string;
       name: string;
@@ -177,6 +198,7 @@ async function readSplit(splitId: number): Promise<ActiveSplit> {
        WHERE i.split_id = ?`,
       splitId,
     ),
+    db.getAllAsync<{ participant_id: string }>('SELECT participant_id FROM debt_payments WHERE split_id = ?', splitId),
   ]);
 
   const sharesByItem = new Map<string, SplitItem['shares']>();
@@ -203,6 +225,9 @@ async function readSplit(splitId: number): Promise<ActiveSplit> {
     jarUrl: split.jar_url,
     warning: split.warning,
     payerId,
+    receiptTotalKop: split.total_kop,
+    tipPercent: split.tip_percent,
+    paidIds: payments.map((row) => row.participant_id),
     createdAt: split.created_at,
     updatedAt: split.updated_at,
     participants: participants.map((row) => ({
@@ -300,33 +325,13 @@ async function insertSplitContents(
 
 export async function loadActiveSplit(): Promise<ActiveSplit | null> {
   const db = await getDb();
-  const homeReady = (await getMeta(db, 'home_ready')) === '1';
   const activeId = await readActiveSplitId(db);
-  const candidate = activeId ? await candidateFor(db, activeId) : null;
-
-  if (shouldClearLeftoverDemo(homeReady, candidate)) {
+  if (!activeId) return null;
+  if (!isRealCurrentSplit(await candidateFor(db, activeId))) {
     await clearActiveSplitId(db);
-    await setMeta(db, 'home_ready', '1');
     return null;
   }
-
-  if (!homeReady) await setMeta(db, 'home_ready', '1');
-
-  const clearedSeeded = (await getMeta(db, 'cleared_seeded_people')) === '1';
-  if (!clearedSeeded) await setMeta(db, 'cleared_seeded_people', '1');
-
-  if (!activeId || !isRealCurrentSplit(candidate)) {
-    if (activeId) await clearActiveSplitId(db);
-    return null;
-  }
-
-  const split = await readSplit(activeId);
-  if (!clearedSeeded && split.source !== 'example' && isSeededExampleGroup(split.participants.map((person) => person.name))) {
-    await replaceParticipants(split.id, []);
-    return readSplit(split.id);
-  }
-
-  return split;
+  return readSplit(activeId);
 }
 
 export async function seedExampleSplit(): Promise<ActiveSplit> {
@@ -367,16 +372,10 @@ export async function seedExampleSplit(): Promise<ActiveSplit> {
   return readSplit(splitId);
 }
 
-export async function replaceReceipt(
-  receipt: ReceiptImport,
-  source: string,
-  keepParticipants: StoredParticipant[],
-): Promise<ActiveSplit> {
+/** Stores an imported receipt as a new active split without people; the group sheet asks for them. */
+export async function replaceReceipt(receipt: ReceiptImport, source: string): Promise<ActiveSplit> {
   const db = await getDb();
   const stamp = nowIso();
-  const people = clonePeople(
-    namesForNewSplit(keepParticipants.map((person) => person.name)).map((name) => ({ name })),
-  );
   const items = receipt.items.map((item, index) => ({
     id: newId(`item-${index}`),
     name: item.name,
@@ -405,7 +404,7 @@ export async function replaceReceipt(
       );
       return Number(result.lastInsertRowId);
     },
-    people,
+    [],
     items,
   );
   return readSplit(splitId);
@@ -423,8 +422,10 @@ export async function listHistory(): Promise<HistorySplit[]> {
       created_at: string;
       updated_at: string;
       payer_id: string | null;
+      tip_percent: number;
+      source: string;
     }>(
-      `SELECT id, title, receipt_id, bought_at, created_at, updated_at, payer_id
+      `SELECT id, title, receipt_id, bought_at, created_at, updated_at, payer_id, tip_percent, source
        FROM splits ORDER BY updated_at DESC, id DESC`,
     ),
     db.getAllAsync<{ split_id: number; name: string; id: string }>(
@@ -447,6 +448,7 @@ export async function listHistory(): Promise<HistorySplit[]> {
   return splits.map((split) => {
     const members = peopleBySplit.get(split.id) ?? [];
     const payer = members.find((person) => person.id === split.payer_id);
+    const itemsKop = totalBySplit.get(split.id) ?? 0;
     return {
       id: split.id,
       title: split.title,
@@ -454,10 +456,11 @@ export async function listHistory(): Promise<HistorySplit[]> {
       boughtAt: split.bought_at,
       createdAt: split.created_at,
       updatedAt: split.updated_at,
-      totalKop: totalBySplit.get(split.id) ?? 0,
+      totalKop: itemsKop + tipKopFor(itemsKop, split.tip_percent),
       payerName: payer?.name ?? null,
       peopleNames: members.map((person) => person.name),
       isActive: split.id === activeId,
+      source: split.source,
     };
   });
 }
@@ -516,9 +519,37 @@ export async function createManualSplit(): Promise<ActiveSplit> {
 
 export async function setPayerId(splitId: number, payerId: string | null): Promise<ActiveSplit> {
   const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    // Repayments were made to the old payer; they no longer apply.
+    await db.runAsync('DELETE FROM debt_payments WHERE split_id = ?', splitId);
+    await db.runAsync('UPDATE splits SET payer_id = ?, updated_at = ? WHERE id = ?', payerId, nowIso(), splitId);
+  });
+  return readSplit(splitId);
+}
+
+export async function setDebtPaid(splitId: number, participantId: string, paid: boolean): Promise<ActiveSplit> {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    if (paid) {
+      await db.runAsync(
+        'INSERT OR IGNORE INTO debt_payments (split_id, participant_id, paid_at) VALUES (?, ?, ?)',
+        splitId,
+        participantId,
+        nowIso(),
+      );
+    } else {
+      await db.runAsync('DELETE FROM debt_payments WHERE split_id = ? AND participant_id = ?', splitId, participantId);
+    }
+    await touchSplit(db, splitId);
+  });
+  return readSplit(splitId);
+}
+
+export async function setTipPercent(splitId: number, tipPercent: number): Promise<ActiveSplit> {
+  const db = await getDb();
   await db.runAsync(
-    'UPDATE splits SET payer_id = ?, updated_at = ? WHERE id = ?',
-    payerId,
+    'UPDATE splits SET tip_percent = ?, updated_at = ? WHERE id = ?',
+    Math.max(0, tipPercent),
     nowIso(),
     splitId,
   );
@@ -564,7 +595,7 @@ export async function addManualItem(
   const db = await getDb();
   const lineTotalKop = Math.round(item.qty * item.unitPriceKop) - item.discountKop;
   await db.withTransactionAsync(async () => {
-    const count = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) as n FROM items WHERE split_id = ?', splitId);
+    const order = await nextSortOrder(db, 'items', splitId);
     await db.runAsync(
       `INSERT INTO items
         (id, split_id, name, qty, unit_price_kop, discount_kop, line_total_kop, mode, split_mode, sort_order)
@@ -576,7 +607,7 @@ export async function addManualItem(
       item.unitPriceKop,
       item.discountKop,
       lineTotalKop,
-      count?.n ?? 0,
+      order,
     );
     await touchSplit(db, splitId);
   });
@@ -634,6 +665,7 @@ export async function replaceParticipants(splitId: number, names: string[]): Pro
        WHERE split_id = ?`,
       splitId,
     );
+    await db.runAsync('DELETE FROM debt_payments WHERE split_id = ?', splitId);
     await db.runAsync('DELETE FROM participants WHERE split_id = ?', splitId);
     await db.runAsync('UPDATE splits SET payer_id = NULL, updated_at = ? WHERE id = ?', nowIso(), splitId);
     await insertParticipants(db, splitId, people);
@@ -644,11 +676,7 @@ export async function replaceParticipants(splitId: number, names: string[]): Pro
 export async function addParticipant(splitId: number, name: string): Promise<ActiveSplit> {
   const db = await getDb();
   await db.withTransactionAsync(async () => {
-    const count = await db.getFirstAsync<{ n: number }>(
-      'SELECT COUNT(*) as n FROM participants WHERE split_id = ?',
-      splitId,
-    );
-    const order = count?.n ?? 0;
+    const order = await nextSortOrder(db, 'participants', splitId);
     await db.runAsync(
       'INSERT INTO participants (id, split_id, name, sort_order, color) VALUES (?, ?, ?, ?, ?)',
       newId('person'),
@@ -681,8 +709,17 @@ export async function deleteParticipant(splitId: number, id: string): Promise<Ac
          AND NOT EXISTS (SELECT 1 FROM item_shares s WHERE s.item_id = items.id)`,
       splitId,
     );
+    await db.runAsync('DELETE FROM debt_payments WHERE participant_id = ?', id);
     await db.runAsync('DELETE FROM participants WHERE id = ?', id);
-    await db.runAsync('UPDATE splits SET payer_id = NULL WHERE id = ? AND payer_id = ?', splitId, id);
+    const wasPayer = await db.getFirstAsync<{ id: number }>(
+      'SELECT id FROM splits WHERE id = ? AND payer_id = ?',
+      splitId,
+      id,
+    );
+    if (wasPayer) {
+      await db.runAsync('DELETE FROM debt_payments WHERE split_id = ?', splitId);
+      await db.runAsync('UPDATE splits SET payer_id = NULL WHERE id = ?', splitId);
+    }
     await touchSplit(db, splitId);
   });
   return readSplit(splitId);
@@ -692,4 +729,95 @@ export async function setJarUrl(splitId: number, jarUrl: string): Promise<Active
   const db = await getDb();
   await db.runAsync('UPDATE splits SET jar_url = ?, updated_at = ? WHERE id = ?', jarUrl, nowIso(), splitId);
   return readSplit(splitId);
+}
+
+/**
+ * Puts a split back exactly as it was in `snapshot` (same ids, colors, order, payer, payments).
+ * Used to undo deleting a person, an item or the whole split.
+ */
+export async function restoreSplit(snapshot: ActiveSplit, makeActive: boolean): Promise<ActiveSplit> {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM splits WHERE id = ?', snapshot.id);
+    await db.runAsync(
+      `INSERT INTO splits
+        (id, title, receipt_id, bought_at, total_kop, source, jar_url, warning, payer_id, tip_percent, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      snapshot.id,
+      snapshot.title,
+      snapshot.receiptId,
+      snapshot.boughtAt,
+      snapshot.receiptTotalKop,
+      snapshot.source,
+      snapshot.jarUrl,
+      snapshot.warning,
+      snapshot.payerId,
+      snapshot.tipPercent,
+      snapshot.createdAt,
+      nowIso(),
+    );
+    await withPrepared(
+      db,
+      'INSERT INTO participants (id, split_id, name, sort_order, color) VALUES (?, ?, ?, ?, ?)',
+      async (statement) => {
+        for (const person of snapshot.participants) {
+          await statement.executeAsync([person.id, snapshot.id, person.name, person.sortOrder, person.color]);
+        }
+      },
+    );
+    await insertItems(db, snapshot.id, snapshot.items);
+    for (const participantId of snapshot.paidIds) {
+      await db.runAsync(
+        'INSERT INTO debt_payments (split_id, participant_id, paid_at) VALUES (?, ?, ?)',
+        snapshot.id,
+        participantId,
+        nowIso(),
+      );
+    }
+    if (makeActive) await setActiveSplitId(db, snapshot.id);
+  });
+  return readSplit(snapshot.id);
+}
+
+export async function listSavedGroups(): Promise<SavedGroup[]> {
+  const db = await getDb();
+  const [groups, members] = await Promise.all([
+    db.getAllAsync<{ id: number; name: string }>('SELECT id, name FROM saved_groups ORDER BY name COLLATE NOCASE'),
+    db.getAllAsync<{ group_id: number; name: string }>(
+      'SELECT group_id, name FROM saved_group_members ORDER BY group_id, sort_order',
+    ),
+  ]);
+  const namesByGroup = new Map<number, string[]>();
+  for (const member of members) {
+    const list = namesByGroup.get(member.group_id);
+    if (list) list.push(member.name);
+    else namesByGroup.set(member.group_id, [member.name]);
+  }
+  return groups.map((group) => ({ id: group.id, name: group.name, names: namesByGroup.get(group.id) ?? [] }));
+}
+
+/** Saves a named group, replacing an existing group with the same name. */
+export async function saveNamedGroup(name: string, names: string[]): Promise<void> {
+  const db = await getDb();
+  const title = name.trim();
+  const people = uniquePersonNames(names);
+  if (!title || people.length === 0) return;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM saved_groups WHERE name = ? COLLATE NOCASE', title);
+    const result = await db.runAsync('INSERT INTO saved_groups (name, created_at) VALUES (?, ?)', title, nowIso());
+    const groupId = Number(result.lastInsertRowId);
+    for (let i = 0; i < people.length; i += 1) {
+      await db.runAsync(
+        'INSERT INTO saved_group_members (group_id, name, sort_order) VALUES (?, ?, ?)',
+        groupId,
+        people[i],
+        i,
+      );
+    }
+  });
+}
+
+export async function deleteSavedGroup(id: number): Promise<void> {
+  const db = await getDb();
+  await db.runAsync('DELETE FROM saved_groups WHERE id = ?', id);
 }

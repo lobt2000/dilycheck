@@ -13,6 +13,7 @@ import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
 import { isRealCurrentSplit } from '../split/current';
 import { formatDay } from '../split/dates';
+import { itemsTotalKop, splitTitle } from '../split/labels';
 import { formatKop } from '../split/money';
 import { radius, spacing } from '../theme';
 
@@ -33,10 +34,7 @@ export function HomeScreen() {
     return isRealCurrentSplit(candidate) ? split : null;
   }, [split]);
 
-  const total =
-    result?.totalKop ??
-    current?.items.reduce((sum, item) => sum + item.lineTotalKop, 0) ??
-    0;
+  const total = result?.totalKop ?? (current ? itemsTotalKop(current.items) : 0);
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
@@ -47,7 +45,11 @@ export function HomeScreen() {
           </View>
           <Text style={[styles.title, { color: colors.text }]}>{t.app}</Text>
         </View>
-        <Pressable onPress={() => setThemeOpen(true)} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
+        <Pressable
+          onPress={() => setThemeOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={t.theme}
+          style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
           <Ionicons name="contrast" size={16} color={colors.text} />
         </Pressable>
       </View>
@@ -61,7 +63,7 @@ export function HomeScreen() {
         >
           <Text style={{ color: colors.muted }}>{t.continueSplit}</Text>
           <Text style={{ color: colors.text, fontWeight: '800' }}>
-            {current.receiptId ? `Чек #${current.receiptId}` : (current.title ?? 'Чек')}
+            {splitTitle(current)}
           </Text>
           <Text style={{ color: colors.muted }}>
             {formatDay(current.boughtAt ?? current.createdAt)}

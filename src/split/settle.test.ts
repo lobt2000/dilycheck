@@ -34,19 +34,18 @@ test('example receipt with Ігор as payer omits the payer and sums debts', ()
 test('chat text with a payer keeps totals and adds debt lines', () => {
   const result = calculateSplit(exampleParticipants, exampleItems);
   const settlement = settleSplit(result, 'ihor');
-  const text = chatSummary(result.people, result.totalKop, null, formatKopPlain, settlement);
+  const text = chatSummary(result, null, formatKopPlain, settlement);
 
-  assert.match(text, /Ігор заплатив чек/);
+  assert.match(text, /Платник: Ігор/);
   assert.match(text, /Наталя → Ігор 286,28 ₴/);
   assert.match(text, /Наталя — 286,28 ₴/);
 });
 
 test('no payer leaves chat text unchanged', () => {
   const result = calculateSplit(exampleParticipants, exampleItems);
-  const before = chatSummary(result.people, result.totalKop, 'https://send.monobank.ua/jar/example', formatKopPlain);
+  const before = chatSummary(result, 'https://send.monobank.ua/jar/example', formatKopPlain);
   const after = chatSummary(
-    result.people,
-    result.totalKop,
+    result,
     'https://send.monobank.ua/jar/example',
     formatKopPlain,
     settleSplit(result, null),
@@ -54,7 +53,7 @@ test('no payer leaves chat text unchanged', () => {
 
   assert.equal(settleSplit(result, null), null);
   assert.equal(after, before);
-  assert.equal(after.includes('заплатив чек'), false);
+  assert.equal(after.includes('Платник'), false);
 });
 
 test('a zero total is omitted from debts', () => {
@@ -65,6 +64,7 @@ test('a zero total is omitted from debts', () => {
         name: 'Аня',
         sharedKop: 0,
         personalKop: 0,
+        tipKop: 0,
         totalKop: 0,
         personalNames: [],
         personalItems: [],
@@ -74,6 +74,7 @@ test('a zero total is omitted from debts', () => {
         name: 'Богдан',
         sharedKop: 100,
         personalKop: 0,
+        tipKop: 0,
         totalKop: 100,
         personalNames: [],
         personalItems: [],
@@ -81,6 +82,9 @@ test('a zero total is omitted from debts', () => {
     ],
     sharedKop: 100,
     personalKop: 0,
+    subtotalKop: 100,
+    tipPercent: 0,
+    tipKop: 0,
     totalKop: 100,
   };
 

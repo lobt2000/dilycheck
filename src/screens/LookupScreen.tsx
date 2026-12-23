@@ -56,7 +56,7 @@ export function LookupScreen({
         confirmAction(
           t.replaceConfirm,
           undefined,
-          'Замінити',
+          t.replace,
           () => void apply(),
           () => {
             handled.current = false;

@@ -4,6 +4,7 @@ import { t } from '../i18n/uk';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
 import { formatDay } from '../split/dates';
+import { itemsTotalKop, splitTitle } from '../split/labels';
 import { formatKop } from '../split/money';
 import { radius, spacing } from '../theme';
 
@@ -18,10 +19,7 @@ export function AppHeader({
 }) {
   const { colors } = useTheme();
   const { split, result } = useSplit();
-  const total =
-    result?.totalKop ??
-    split?.items.reduce((sum, item) => sum + item.lineTotalKop, 0) ??
-    0;
+  const total = result?.totalKop ?? (split ? itemsTotalKop(split.items) : 0);
 
   return (
     <View style={styles.wrap}>
@@ -32,22 +30,26 @@ export function AppHeader({
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: colors.text }]}>{t.app}</Text>
           <Text style={[styles.meta, { color: colors.muted }]} numberOfLines={2}>
-            {split?.receiptId ? `Чек #${split.receiptId}` : 'Новий чек'}
+            {split?.receiptId ? splitTitle(split) : t.newReceipt}
             {split?.boughtAt ? ` · ${formatDay(split.boughtAt)}` : ''}
           </Text>
         </View>
       </View>
       <View style={styles.right}>
-        <Pressable onPress={onHome} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
+        <Pressable onPress={onHome} accessibilityRole="button" accessibilityLabel={t.home} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
           <Ionicons name="home-outline" size={16} color={colors.text} />
         </Pressable>
-        <Pressable onPress={onHistory} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
+        <Pressable onPress={onHistory} accessibilityRole="button" accessibilityLabel={t.history} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
           <Ionicons name="time-outline" size={16} color={colors.text} />
         </Pressable>
-        <Pressable onPress={onTheme} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
+        <Pressable onPress={onTheme} accessibilityRole="button" accessibilityLabel={t.theme} style={[styles.themeBtn, { backgroundColor: colors.surfaceAlt }]}>
           <Ionicons name="contrast" size={16} color={colors.text} />
         </Pressable>
-        <View style={[styles.pill, { backgroundColor: colors.pill }]}>
+        <View
+          style={[styles.pill, { backgroundColor: colors.pill }]}
+          accessible
+          accessibilityLabel={`${t.total}: ${formatKop(total)}`}
+        >
           <Text style={[styles.pillLabel, { color: colors.accent }]}>{t.total}</Text>
           <Text style={[styles.pillValue, { color: colors.accent }]}>{formatKop(total)}</Text>
         </View>

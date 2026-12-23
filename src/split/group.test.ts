@@ -4,15 +4,9 @@ import { exampleParticipants } from './exampleReceipt';
 import {
   groupSetupForNewSplit,
   isSeededExampleGroup,
-  namesForNewSplit,
   uniquePersonNames,
   usablePreviousNames,
 } from './group';
-
-test('a new split keeps only the people the user chose', () => {
-  assert.deepEqual(namesForNewSplit([]), []);
-  assert.deepEqual(namesForNewSplit(['Оля', 'Ігор']), ['Оля', 'Ігор']);
-});
 
 test('the demo names are a seeded example group', () => {
   assert.equal(

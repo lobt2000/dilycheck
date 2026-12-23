@@ -7,6 +7,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GroupSheet } from './src/components/GroupSheet';
+import { UndoBar } from './src/components/UndoBar';
 import { t } from './src/i18n/uk';
 import type { RootStackParamList, RootTabParamList } from './src/navigation';
 import { CheckScreen } from './src/screens/CheckScreen';
@@ -15,6 +16,7 @@ import { HomeScreen } from './src/screens/HomeScreen';
 import { PeopleScreen } from './src/screens/PeopleScreen';
 import { LookupScreen } from './src/screens/LookupScreen';
 import { ScanScreen } from './src/screens/ScanScreen';
+import { TripScreen } from './src/screens/TripScreen';
 import { SummaryScreen } from './src/screens/SummaryScreen';
 import { SplitProvider, useSplit } from './src/state/SplitContext';
 import { ThemeProvider, useTheme } from './src/state/ThemeContext';
@@ -98,9 +100,11 @@ function Root() {
         <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
         <Stack.Screen name="Split" component={Tabs} options={{ headerShown: false }} />
         <Stack.Screen name="Scan" component={ScanScreen} options={{ title: t.scan }} />
-        <Stack.Screen name="Lookup" component={LookupScreen} options={{ title: 'Чек ДПС' }} />
+        <Stack.Screen name="Lookup" component={LookupScreen} options={{ title: t.dpsTitle }} />
         <Stack.Screen name="History" component={HistoryScreen} options={{ title: t.history }} />
+        <Stack.Screen name="Trip" component={TripScreen} options={{ title: t.tripTitle }} />
       </Stack.Navigator>
+      <UndoBar />
     </NavigationContainer>
   );
 }

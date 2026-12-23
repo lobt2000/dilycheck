@@ -7,7 +7,7 @@ import { radius, spacing } from '../theme';
 export function ScanFab({ onPress }: { onPress: () => void }) {
   const { colors } = useTheme();
   return (
-    <Pressable onPress={onPress} style={[styles.fab, { backgroundColor: colors.accentSoft }]}>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={t.importTitle} style={[styles.fab, { backgroundColor: colors.accentSoft }]}>
       <Ionicons name="qr-code-outline" size={18} color={colors.accent} />
       <Text style={{ color: colors.accent, fontWeight: '800' }}>{t.scan}</Text>
     </Pressable>

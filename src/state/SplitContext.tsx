@@ -15,8 +15,15 @@ import {
   createManualSplit,
   deleteItem,
   deleteParticipant,
+  deleteSavedGroup,
   deleteSplit,
   listHistory,
+  listSavedGroups,
+  readSplit,
+  restoreSplit,
+  saveNamedGroup,
+  setDebtPaid,
+  setTipPercent,
   loadActiveSplit,
   previousPeopleNames,
   renameParticipant,
@@ -28,7 +35,9 @@ import {
   setPayerId,
   type ActiveSplit,
   type HistorySplit,
+  type SavedGroup,
 } from '../db/queries';
+import { t } from '../i18n/uk';
 import type { ReceiptImport } from '../import/types';
 import { calculateSplit } from '../split/calculate';
 import { groupSetupForNewSplit, needsGroupSetup, usablePreviousNames, type GroupSetup } from '../split/group';
@@ -43,6 +52,15 @@ type SplitContextValue = {
   history: HistorySplit[];
   error: string | null;
   groupSetup: GroupSetup;
+  savedGroups: SavedGroup[];
+  /** Set for a few seconds after a delete; undoDelete puts the data back. */
+  undo: { message: string } | null;
+  undoDelete: () => Promise<void>;
+  dismissUndo: () => void;
+  updateTip: (percent: number) => Promise<void>;
+  markDebtPaid: (participantId: string, paid: boolean) => Promise<void>;
+  saveGroupAs: (name: string, names: string[]) => Promise<void>;
+  removeSavedGroup: (id: number) => Promise<void>;
   loadExample: () => Promise<void>;
   importReceipt: (receipt: ReceiptImport, source: string) => Promise<void>;
   reusePreviousGroup: () => Promise<void>;
@@ -62,12 +80,27 @@ type SplitContextValue = {
 
 const SplitContext = createContext<SplitContextValue | null>(null);
 
+function splitNeedsGroup(split: ActiveSplit): boolean {
+  return needsGroupSetup({ itemCount: split.items.length, peopleCount: split.participants.length });
+}
+
+/** People to offer for the next split: the current split's group, else the most recent real one. */
+async function previousGroupFor(current: ActiveSplit | null): Promise<string[]> {
+  const fromCurrent = usablePreviousNames(
+    current?.source,
+    current?.participants.map((person) => person.name) ?? [],
+  );
+  return fromCurrent.length > 0 ? fromCurrent : previousPeopleNames(current?.id);
+}
+
 export function SplitProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [split, setSplit] = useState<ActiveSplit | null>(null);
   const [history, setHistory] = useState<HistorySplit[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [groupSetup, setGroupSetup] = useState<GroupSetup>({ kind: 'none' });
+  const [savedGroups, setSavedGroups] = useState<SavedGroup[]>([]);
+  const [undo, setUndo] = useState<{ message: string; snapshot: ActiveSplit; wasActive: boolean } | null>(null);
   const splitRef = useRef<ActiveSplit | null>(null);
   const queueRef = useRef(Promise.resolve());
 
@@ -75,25 +108,23 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     splitRef.current = split;
   }, [split]);
 
-  const apply = useCallback(async (next: ActiveSplit | null) => {
-    const rows = await listHistory();
+  // History is only shown on the History screen, which refreshes on focus; reloading it after
+  // every assignment tap would re-read every split in the database.
+  const apply = useCallback(async (next: ActiveSplit | null, { history = false } = {}) => {
+    const rows = history ? await listHistory() : null;
     splitRef.current = next;
     setSplit(next);
-    setHistory(rows);
+    if (rows) setHistory(rows);
     setError(null);
   }, []);
 
   const beginGroupSetup = useCallback((next: ActiveSplit, previousNames: string[]) => {
-    if (!needsGroupSetup({ itemCount: next.items.length, peopleCount: next.participants.length })) {
+    if (!splitNeedsGroup(next)) {
       setGroupSetup({ kind: 'none' });
       return;
     }
     const setup = groupSetupForNewSplit(previousNames);
-    if (setup.kind === 'choose') {
-      setGroupSetup(setup);
-      return;
-    }
-    setGroupSetup({ kind: 'create', canReuse: false, previousNames: [] });
+    setGroupSetup(setup.kind === 'choose' ? setup : { kind: 'create', canReuse: false, previousNames: [] });
   }, []);
 
   const enqueue = useCallback((task: () => Promise<void>) => {
@@ -124,13 +155,14 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     (async () => {
       try {
         const next = await loadActiveSplit();
-        const rows = await listHistory();
+        const [rows, groups] = await Promise.all([listHistory(), listSavedGroups()]);
         if (!cancelled) {
           splitRef.current = next;
           setSplit(next);
           setHistory(rows);
+          setSavedGroups(groups);
           setError(null);
-          if (next && needsGroupSetup({ itemCount: next.items.length, peopleCount: next.participants.length })) {
+          if (next && splitNeedsGroup(next)) {
             beginGroupSetup(next, await previousPeopleNames(next.id));
           }
         }
@@ -148,7 +180,7 @@ export function SplitProvider({ children }: { children: ReactNode }) {
   const result = useMemo(() => {
     if (!split || split.participants.length === 0) return null;
     try {
-      return calculateSplit(split.participants, split.items);
+      return calculateSplit(split.participants, split.items, split.tipPercent);
     } catch {
       return null;
     }
@@ -156,8 +188,18 @@ export function SplitProvider({ children }: { children: ReactNode }) {
 
   const settlement = useMemo(() => {
     if (!result) return null;
-    return settleSplit(result, split?.payerId ?? null);
-  }, [result, split?.payerId]);
+    return settleSplit(result, split?.payerId ?? null, split?.paidIds ?? []);
+  }, [result, split?.payerId, split?.paidIds]);
+
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => setUndo(null), 6000);
+    return () => clearTimeout(timer);
+  }, [undo]);
+
+  const offerUndo = useCallback((message: string, snapshot: ActiveSplit, wasActive: boolean) => {
+    setUndo({ message, snapshot, wasActive });
+  }, []);
 
   const loadExample = useCallback(
     () =>
@@ -170,13 +212,8 @@ export function SplitProvider({ children }: { children: ReactNode }) {
   const importReceipt = useCallback(
     (receipt: ReceiptImport, source: string) =>
       enqueue(async () => {
-        const current = splitRef.current;
-        const fromCurrent = usablePreviousNames(
-          current?.source,
-          current?.participants.map((person) => person.name) ?? [],
-        );
-        const previous = fromCurrent.length > 0 ? fromCurrent : await previousPeopleNames(current?.id);
-        const next = await replaceReceipt(receipt, source, []);
+        const previous = await previousGroupFor(splitRef.current);
+        const next = await replaceReceipt(receipt, source);
         await apply(next);
         beginGroupSetup(next, previous);
       }),
@@ -190,11 +227,7 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     (item: { name: string; qty: number; unitPriceKop: number; discountKop: number }) =>
       enqueue(async () => {
         const existing = splitRef.current;
-        const fromCurrent = usablePreviousNames(
-          existing?.source,
-          existing?.participants.map((person) => person.name) ?? [],
-        );
-        const previous = fromCurrent.length > 0 ? fromCurrent : await previousPeopleNames(existing?.id);
+        const previous = await previousGroupFor(existing);
         const current = existing ?? (await createManualSplit());
         const next = await addManualItem(current.id, item);
         await apply(next);
@@ -203,8 +236,14 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     [apply, beginGroupSetup, enqueue],
   );
   const removeItem = useCallback(
-    (itemId: string) => withSplit((current) => deleteItem(current.id, itemId)),
-    [withSplit],
+    (itemId: string) =>
+      withSplit(async (current) => {
+        const name = current.items.find((item) => item.id === itemId)?.name ?? '';
+        const next = await deleteItem(current.id, itemId);
+        offerUndo(t.undoItemDeleted(name), current, true);
+        return next;
+      }),
+    [offerUndo, withSplit],
   );
   const addPerson = useCallback(
     (name: string) => withSplit((current) => addParticipant(current.id, name)),
@@ -215,8 +254,14 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     [withSplit],
   );
   const removePerson = useCallback(
-    (id: string) => withSplit((current) => deleteParticipant(current.id, id)),
-    [withSplit],
+    (id: string) =>
+      withSplit(async (current) => {
+        const name = current.participants.find((person) => person.id === id)?.name ?? '';
+        const next = await deleteParticipant(current.id, id);
+        offerUndo(t.undoPersonDeleted(name), current, true);
+        return next;
+      }),
+    [offerUndo, withSplit],
   );
   const updateJar = useCallback(
     (url: string) => withSplit((current) => setJarUrl(current.id, url)),
@@ -226,6 +271,50 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     (id: string | null) => withSplit((current) => setPayerId(current.id, id)),
     [withSplit],
   );
+  const updateTip = useCallback(
+    (percent: number) => withSplit((current) => setTipPercent(current.id, percent)),
+    [withSplit],
+  );
+  const markDebtPaid = useCallback(
+    (participantId: string, paid: boolean) => withSplit((current) => setDebtPaid(current.id, participantId, paid)),
+    [withSplit],
+  );
+  const saveGroupAs = useCallback(
+    (name: string, names: string[]) =>
+      enqueue(async () => {
+        await saveNamedGroup(name, names);
+        setSavedGroups(await listSavedGroups());
+      }),
+    [enqueue],
+  );
+  const removeSavedGroup = useCallback(
+    (id: number) =>
+      enqueue(async () => {
+        await deleteSavedGroup(id);
+        setSavedGroups(await listSavedGroups());
+      }),
+    [enqueue],
+  );
+  const undoDelete = useCallback(
+    () =>
+      enqueue(async () => {
+        const pending = undo;
+        if (!pending) return;
+        setUndo(null);
+        const { snapshot, wasActive } = pending;
+        // Only switch back to the restored split if it was (or still is) the one on screen.
+        const makeActive = wasActive && (splitRef.current == null || splitRef.current.id === snapshot.id);
+        const restored = await restoreSplit(snapshot, makeActive);
+        if (makeActive) {
+          await apply(restored, { history: true });
+          setGroupSetup({ kind: 'none' });
+        } else {
+          setHistory(await listHistory());
+        }
+      }),
+    [apply, enqueue, undo],
+  );
+  const dismissUndo = useCallback(() => setUndo(null), []);
   const openSplit = useCallback(
     (id: number) =>
       enqueue(async () => {
@@ -243,15 +332,18 @@ export function SplitProvider({ children }: { children: ReactNode }) {
   const removeSplit = useCallback(
     (id: number) =>
       enqueue(async () => {
+        const snapshot = await readSplit(id);
+        const wasActive = splitRef.current?.id === id;
         const next = await deleteSplit(id);
-        await apply(next);
-        if (next && needsGroupSetup({ itemCount: next.items.length, peopleCount: next.participants.length })) {
+        await apply(next, { history: true });
+        offerUndo(t.undoSplitDeleted, snapshot, wasActive);
+        if (next && splitNeedsGroup(next)) {
           beginGroupSetup(next, await previousPeopleNames(next.id));
         } else {
           setGroupSetup({ kind: 'none' });
         }
       }),
-    [apply, beginGroupSetup, enqueue],
+    [apply, beginGroupSetup, enqueue, offerUndo],
   );
   const reusePreviousGroup = useCallback(
     () =>
@@ -282,6 +374,14 @@ export function SplitProvider({ children }: { children: ReactNode }) {
       history,
       error,
       groupSetup,
+      savedGroups,
+      undo: undo ? { message: undo.message } : null,
+      undoDelete,
+      dismissUndo,
+      updateTip,
+      markDebtPaid,
+      saveGroupAs,
+      removeSavedGroup,
       loadExample,
       importReceipt,
       reusePreviousGroup,
@@ -306,6 +406,14 @@ export function SplitProvider({ children }: { children: ReactNode }) {
       history,
       error,
       groupSetup,
+      savedGroups,
+      undo,
+      undoDelete,
+      dismissUndo,
+      updateTip,
+      markDebtPaid,
+      saveGroupAs,
+      removeSavedGroup,
       loadExample,
       importReceipt,
       reusePreviousGroup,

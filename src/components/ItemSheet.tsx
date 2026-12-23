@@ -1,13 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n/uk';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
-import { equalShareKop } from '../split/calculate';
+import { itemShareAmounts } from '../split/calculate';
+import { applyItemEdit, itemEditFields, type EditedFields, type ItemEdit } from '../split/editItem';
 import { formatKop } from '../split/money';
 import type { SplitItem, SplitMode } from '../split/types';
 import { radius, spacing } from '../theme';
+import { Avatar } from './Avatar';
 
 export function ItemSheet({ item, onClose }: { item: SplitItem | null; onClose: () => void }) {
   const { colors } = useTheme();
@@ -22,20 +24,55 @@ export function ItemSheet({ item, onClose }: { item: SplitItem | null; onClose: 
     return next;
   });
 
-  const selectedIds = Object.keys(selected);
-  const perPerson = useMemo(() => {
-    if (!item) return 0;
-    if (mode === 'shared') return equalShareKop(item.lineTotalKop, Math.max(split?.participants.length ?? 1, 1));
-    if (selectedIds.length === 0) return 0;
-    return equalShareKop(item.lineTotalKop, selectedIds.length);
-  }, [item, mode, selectedIds.length, split?.participants.length]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [edit, setEdit] = useState<ItemEdit | null>(() => (item ? itemEditFields(item) : null));
 
-  if (!item || !split) return null;
+  const edited = useMemo<{ fields: EditedFields | null; error: string | null }>(() => {
+    if (!item || !edit || !editing) return { fields: null, error: null };
+    try {
+      return { fields: applyItemEdit(item, edit), error: null };
+    } catch (err) {
+      return { fields: null, error: err instanceof Error ? err.message : t.saveFailed };
+    }
+  }, [item, edit, editing]);
+  const base = useMemo(() => (item && edited.fields ? { ...item, ...edited.fields } : item), [item, edited.fields]);
+
+  const selectedIds = Object.keys(selected);
+  const canSplitByQty = !!base && base.qty > 1 && Number.isInteger(base.qty);
+  const effectiveSplitMode: SplitMode =
+    mode === 'shared' ? 'equal' : splitMode === 'quantity' && !canSplitByQty ? 'equal' : splitMode;
+
+  const draft = useMemo<SplitItem | null>(() => {
+    if (!base) return null;
+    return {
+      ...base,
+      mode,
+      splitMode: effectiveSplitMode,
+      shares:
+        mode === 'shared'
+          ? []
+          : Object.entries(selected).map(([participantId, share]) => ({ participantId, ...share })),
+    };
+  }, [base, mode, effectiveSplitMode, selected]);
+
+  const amounts = useMemo(
+    () => (draft && split ? itemShareAmounts(draft, split.participants) : new Map<string, number>()),
+    [draft, split],
+  );
+  const perPerson = amounts.size > 0 ? Math.max(...amounts.values()) : 0;
+
+  if (!item || !split || !draft || !edit) return null;
 
   const qtyAssigned = selectedIds.reduce((sum, id) => sum + (selected[id]?.qty ?? 0), 0);
+  const qtyMismatch =
+    mode === 'selected' && effectiveSplitMode === 'quantity' && Math.abs(qtyAssigned - draft.qty) > 0.0001;
   const canSave =
-    mode === 'shared' ||
-    (selectedIds.length > 0 && (splitMode !== 'quantity' || Math.abs(qtyAssigned - item.qty) < 0.0001));
+    !saving && !edited.error && (mode === 'shared' || (selectedIds.length > 0 && !qtyMismatch));
+  const editInput = [styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.bg }];
+  const setField = (key: keyof ItemEdit) => (value: string) =>
+    setEdit((current) => (current ? { ...current, [key]: value } : current));
 
   const toggle = (id: string) => {
     setMode('selected');
@@ -47,15 +84,84 @@ export function ItemSheet({ item, onClose }: { item: SplitItem | null; onClose: 
     });
   };
 
+  const step = (id: string, delta: 1 | -1) =>
+    setSelected((current) => {
+      const share = current[id] ?? { qty: 1, weight: 1 };
+      const next =
+        effectiveSplitMode === 'quantity'
+          ? { ...share, qty: Math.max(0, share.qty + delta) }
+          : { ...share, weight: Math.max(1, share.weight + delta) };
+      return { ...current, [id]: next };
+    });
+
+  const runAndClose = async (action: () => Promise<void>) => {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await action();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.saveFailed);
+      setSaving(false);
+    }
+  };
+
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
         <View style={[styles.sheet, { backgroundColor: colors.surface }]}>
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <View style={styles.head}>
-            <Text style={[styles.title, { color: colors.text }]}>{item.name}</Text>
-            <Text style={[styles.price, { color: colors.accent }]}>{formatKop(item.lineTotalKop)}</Text>
+            <Text style={[styles.title, { color: colors.text }]}>{draft.name}</Text>
+            <Text style={[styles.price, { color: colors.accent }]}>{formatKop(draft.lineTotalKop)}</Text>
           </View>
+          <Pressable onPress={() => setEditing((current) => !current)} accessibilityRole="button">
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>
+              {editing ? t.editItemDone : t.editItem}
+            </Text>
+          </Pressable>
+          {editing ? (
+            <View style={styles.editBlock}>
+              <TextInput
+                value={edit.name}
+                onChangeText={setField('name')}
+                placeholder={t.itemName}
+                placeholderTextColor={colors.muted}
+                style={editInput}
+              />
+              <View style={styles.editRow}>
+                <TextInput
+                  value={edit.qty}
+                  onChangeText={setField('qty')}
+                  placeholder={t.itemQty}
+                  placeholderTextColor={colors.muted}
+                  keyboardType="decimal-pad"
+                  accessibilityLabel={t.itemQty}
+                  style={[editInput, styles.flex]}
+                />
+                <TextInput
+                  value={edit.price}
+                  onChangeText={setField('price')}
+                  placeholder={t.itemPrice}
+                  placeholderTextColor={colors.muted}
+                  keyboardType="decimal-pad"
+                  accessibilityLabel={t.itemPrice}
+                  style={[editInput, styles.flex]}
+                />
+                <TextInput
+                  value={edit.discount}
+                  onChangeText={setField('discount')}
+                  placeholder={t.itemDiscount}
+                  placeholderTextColor={colors.muted}
+                  keyboardType="decimal-pad"
+                  accessibilityLabel={t.itemDiscount}
+                  style={[editInput, styles.flex]}
+                />
+              </View>
+              {edited.error ? <Text style={{ color: colors.danger }}>{edited.error}</Text> : null}
+            </View>
+          ) : null}
           <Text style={{ color: colors.muted }}>{t.itemHint}</Text>
           <View style={[styles.segment, { backgroundColor: colors.surfaceAlt }]}>
             <Pressable
@@ -71,32 +177,34 @@ export function ItemSheet({ item, onClose }: { item: SplitItem | null; onClose: 
               <Text style={{ color: colors.text, fontWeight: '700' }}>{t.selected}</Text>
             </Pressable>
           </View>
-          <View style={[styles.per, { backgroundColor: colors.accentSoft }]}>
-            <Text style={{ color: colors.text }}>{t.perPerson}:</Text>
-            <Text style={{ color: colors.accent, fontWeight: '800' }}>{formatKop(perPerson)}</Text>
-          </View>
-          {mode === 'selected' && item.qty > 1 ? (
+          {effectiveSplitMode === 'equal' ? (
+            <View style={[styles.per, { backgroundColor: colors.accentSoft }]}>
+              <Text style={{ color: colors.text }}>{t.perPerson}:</Text>
+              <Text style={{ color: colors.accent, fontWeight: '800' }}>{formatKop(perPerson)}</Text>
+            </View>
+          ) : null}
+          {mode === 'selected' && canSplitByQty ? (
             <View style={styles.modeRow}>
               <Pressable onPress={() => setSplitMode('quantity')}>
-                <Text style={{ color: splitMode === 'quantity' ? colors.accent : colors.muted, fontWeight: '700' }}>
+                <Text style={{ color: effectiveSplitMode === 'quantity' ? colors.accent : colors.muted, fontWeight: '700' }}>
                   {t.quantity}
                 </Text>
               </Pressable>
               <Pressable onPress={() => setSplitMode('weight')}>
-                <Text style={{ color: splitMode === 'weight' ? colors.accent : colors.muted, fontWeight: '700' }}>
+                <Text style={{ color: effectiveSplitMode === 'weight' ? colors.accent : colors.muted, fontWeight: '700' }}>
                   {t.weights}
                 </Text>
               </Pressable>
               <Pressable onPress={() => setSplitMode('equal')}>
-                <Text style={{ color: splitMode === 'equal' ? colors.accent : colors.muted, fontWeight: '700' }}>
-                  Порівну
+                <Text style={{ color: effectiveSplitMode === 'equal' ? colors.accent : colors.muted, fontWeight: '700' }}>
+                  {t.equal}
                 </Text>
               </Pressable>
             </View>
           ) : mode === 'selected' ? (
-            <Pressable onPress={() => setSplitMode(splitMode === 'weight' ? 'equal' : 'weight')}>
+            <Pressable onPress={() => setSplitMode(effectiveSplitMode === 'weight' ? 'equal' : 'weight')}>
               <Text style={{ color: colors.accent, fontWeight: '700' }}>
-                {splitMode === 'weight' ? 'Частки увімкнено' : 'Увімкнути частки 2:1'}
+                {effectiveSplitMode === 'weight' ? t.weightsOn : t.weightsOff}
               </Text>
             </Pressable>
           ) : null}
@@ -104,7 +212,9 @@ export function ItemSheet({ item, onClose }: { item: SplitItem | null; onClose: 
             <View style={styles.grid}>
               {split.participants.map((person) => {
                 const on = mode === 'shared' || Boolean(selected[person.id]);
-                const stepping = mode === 'selected' && Boolean(selected[person.id]) && splitMode !== 'equal';
+                const share = selected[person.id];
+                const stepping = mode === 'selected' && Boolean(share) && effectiveSplitMode !== 'equal';
+                const amount = amounts.get(person.id);
                 return (
                   <Pressable
                     key={person.id}
@@ -118,42 +228,25 @@ export function ItemSheet({ item, onClose }: { item: SplitItem | null; onClose: 
                       },
                     ]}
                   >
-                    <View style={[styles.avatar, { backgroundColor: person.color }]}>
-                      <Text style={{ fontWeight: '800', color: colors.text }}>{person.name.slice(0, 1)}</Text>
+                    <Avatar name={person.name} color={person.color} textColor={colors.text} size={28} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.text, fontWeight: '700' }} numberOfLines={1}>
+                        {person.name}
+                      </Text>
+                      {on && amount != null ? (
+                        <Text style={{ color: colors.muted, fontSize: 12 }}>{formatKop(amount)}</Text>
+                      ) : null}
                     </View>
-                    <Text style={{ color: colors.text, flex: 1, fontWeight: '700' }} numberOfLines={1}>
-                      {person.name}
-                    </Text>
                     <Ionicons name={on ? 'checkmark-circle-outline' : 'ellipse-outline'} size={18} color={colors.accent} />
-                    {mode === 'selected' && selected[person.id] && splitMode !== 'equal' ? (
+                    {stepping && share ? (
                       <View style={styles.stepper}>
-                        <Pressable
-                          onPress={() =>
-                            setSelected((current) => ({
-                              ...current,
-                              [person.id]: {
-                                qty: Math.max(0, (current[person.id]?.qty ?? 1) - 1),
-                                weight: Math.max(1, (current[person.id]?.weight ?? 1) - 1),
-                              },
-                            }))
-                          }
-                        >
+                        <Pressable onPress={() => step(person.id, -1)} hitSlop={8}>
                           <Text style={{ color: colors.text, fontSize: 18 }}>−</Text>
                         </Pressable>
                         <Text style={{ color: colors.text, minWidth: 18, textAlign: 'center' }}>
-                          {splitMode === 'quantity' ? selected[person.id].qty : selected[person.id].weight}
+                          {effectiveSplitMode === 'quantity' ? share.qty : share.weight}
                         </Text>
-                        <Pressable
-                          onPress={() =>
-                            setSelected((current) => ({
-                              ...current,
-                              [person.id]: {
-                                qty: (current[person.id]?.qty ?? 0) + 1,
-                                weight: (current[person.id]?.weight ?? 1) + 1,
-                              },
-                            }))
-                          }
-                        >
+                        <Pressable onPress={() => step(person.id, 1)} hitSlop={8}>
                           <Text style={{ color: colors.text, fontSize: 18 }}>+</Text>
                         </Pressable>
                       </View>
@@ -163,46 +256,25 @@ export function ItemSheet({ item, onClose }: { item: SplitItem | null; onClose: 
               })}
             </View>
           </ScrollView>
-          {mode === 'selected' && splitMode === 'quantity' && Math.abs(qtyAssigned - item.qty) > 0.0001 ? (
-            <Text style={{ color: colors.danger }}>{t.qtyMismatch}</Text>
-          ) : null}
+          {qtyMismatch ? <Text style={{ color: colors.danger }}>{t.qtyMismatch}</Text> : null}
+          {error ? <Text style={{ color: colors.danger }}>{error}</Text> : null}
           <View style={styles.actions}>
             <Pressable onPress={onClose} style={[styles.btn, { backgroundColor: colors.surfaceAlt }]}>
               <Text style={{ color: colors.text, fontWeight: '700' }}>{t.cancel}</Text>
             </Pressable>
             <Pressable
               disabled={!canSave}
-              onPress={async () => {
-                await saveAssignment({
-                  ...item,
-                  mode,
-                  splitMode: mode === 'shared' ? 'equal' : splitMode,
-                  shares:
-                    mode === 'shared'
-                      ? []
-                      : selectedIds.map((id) => ({
-                          participantId: id,
-                          qty: selected[id].qty,
-                          weight: selected[id].weight,
-                        })),
-                });
-                onClose();
-              }}
+              onPress={() => void runAndClose(() => saveAssignment(draft))}
               style={[styles.btn, { backgroundColor: canSave ? colors.accent : colors.border }]}
             >
               <Text style={{ color: colors.onAccent, fontWeight: '800' }}>{t.save}</Text>
             </Pressable>
           </View>
-          <Pressable
-            onPress={async () => {
-              await removeItem(item.id);
-              onClose();
-            }}
-          >
-            <Text style={{ color: colors.danger, textAlign: 'center' }}>Видалити позицію</Text>
+          <Pressable disabled={saving} onPress={() => void runAndClose(() => removeItem(item.id))}>
+            <Text style={{ color: colors.danger, textAlign: 'center' }}>{t.deleteItemAction}</Text>
           </Pressable>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -231,8 +303,11 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
   },
-  avatar: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   actions: { flexDirection: 'row', gap: spacing.sm },
+  editBlock: { gap: spacing.sm },
+  editRow: { flexDirection: 'row', gap: spacing.sm },
+  flex: { flex: 1 },
+  input: { borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10 },
   btn: { flex: 1, alignItems: 'center', paddingVertical: 12, borderRadius: radius.pill },
 });

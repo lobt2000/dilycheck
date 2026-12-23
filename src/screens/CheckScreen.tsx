@@ -7,6 +7,8 @@ import { TabScreen } from '../components/TabScreen';
 import { t } from '../i18n/uk';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
+import { itemsTotalKop } from '../split/labels';
+import { formatKop } from '../split/money';
 import type { SplitItem } from '../split/types';
 import { radius, spacing } from '../theme';
 
@@ -20,6 +22,13 @@ export function CheckScreen() {
   const onOpenItem = useCallback((item: SplitItem) => setActive(item), []);
 
   const items = split?.items;
+  const itemsKop = useMemo(() => itemsTotalKop(items ?? []), [items]);
+  // Imported receipts remember their total, so later edits or deletions are visible.
+  const changedFromReceipt =
+    !!split &&
+    (split.source === 'qr' || split.source === 'csv') &&
+    split.receiptTotalKop > 0 &&
+    itemsKop !== split.receiptTotalKop;
   const peopleCount = split?.participants.length ?? 0;
   const namesById = useMemo(() => {
     const names = new Map<string, string>();
@@ -97,6 +106,11 @@ export function CheckScreen() {
                   <Text style={{ color: colors.text, flex: 1 }}>{t.hint}</Text>
                 </View>
                 {split?.warning ? <Text style={{ color: colors.danger }}>{split.warning}</Text> : null}
+                {changedFromReceipt ? (
+                  <Text style={{ color: colors.muted }}>
+                    {t.itemsChanged(formatKop(itemsKop), formatKop(split.receiptTotalKop))}
+                  </Text>
+                ) : null}
                 {(items?.length ?? 0) === 0 ? (
                   <View style={[styles.empty, { backgroundColor: colors.surface }]}>
                     <Text style={[styles.emptyTitle, { color: colors.text }]}>{t.emptyTitle}</Text>

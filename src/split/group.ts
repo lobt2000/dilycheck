@@ -5,10 +5,6 @@ export type GroupSetup =
   | { kind: 'create'; canReuse: boolean; previousNames: string[] }
   | { kind: 'choose'; previousNames: string[] };
 
-export function namesForNewSplit(keepNames: string[]): string[] {
-  return uniquePersonNames(keepNames);
-}
-
 export function uniquePersonNames(names: string[]): string[] {
   const seen = new Set<string>();
   const next: string[] = [];
