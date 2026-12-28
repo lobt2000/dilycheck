@@ -2,7 +2,20 @@
 
 Personal Android helper for splitting one receipt among friends. Scan a Ukrainian fiscal QR, import CSV, or add items by hand, then assign lines and copy who pays what.
 
-Not for Play Store. Sideload only.
+<p>
+  <img src="docs/screenshots/check.png" width="240" alt="Receipt items with the price per person">
+  <img src="docs/screenshots/item.png" width="240" alt="Choosing who shares one item">
+  <img src="docs/screenshots/summary.png" width="240" alt="Summary of who pays how much">
+</p>
+
+- Split each item equally, by quantity or by shares
+- Mark who paid and see who owes whom
+- Trip fuel calculator, tips, saved groups and history
+- Copy the summary for a chat, with an optional monobank Jar link
+- No account: receipts stay in SQLite on the phone
+
+This is a prototype: not in Play Store, sideload only. A test APK is in the artifacts of the latest
+[Android build](https://github.com/lobt2000/dilycheck/actions/workflows/android.yml) (needs a GitHub account).
 
 ## Run
 
