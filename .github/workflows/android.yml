@@ -1,0 +1,117 @@
+name: Android build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The runner image ships the Android SDK (ANDROID_HOME is preset).
+      # v5, not v6: v6 makes the build cache a proprietary component under Gradle's
+      # Terms of Use (gradle.com/legal/terms-of-use); v5 is MIT and runs on Node 24.
+      - uses: gradle/actions/setup-gradle@v5
+
+      - run: npm ci
+
+      - name: Typecheck and unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Generate the native Android project
+        run: npx expo prebuild --platform android --no-install
+
+      # Release build: the JS bundle is inside the APK, so it runs without a dev server.
+      # 64-bit phones only (arm64-v8a): every library's C/C++ is compiled once per ABI, and
+      # 32-bit armeabi-v7a would double that. Release lint («lintVital») is switched off by an
+      # init script: it adds minutes and a missing task name would not fail the build.
+      - name: Build release APK
+        working-directory: android
+        run: |
+          cat > "$RUNNER_TEMP/no-lint.gradle" <<'GRADLE'
+          allprojects {
+            tasks.matching { it.name.startsWith('lintVital') }.configureEach { enabled = false }
+          }
+          GRADLE
+          ./gradlew assembleRelease --stacktrace \
+            --init-script "$RUNNER_TEMP/no-lint.gradle" \
+            -PreactNativeArchitectures=arm64-v8a \
+            "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+
+      # Gradle signs with the template's debug key. Re-sign with the fixed key from repo secrets,
+      # so each APK updates the last one. Secrets are unavailable on PRs from forks.
+      - name: Sign APK
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          apk=dilycheck-release.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            keystore="$RUNNER_TEMP/signing.jks"
+            trap 'rm -f "$keystore"' EXIT
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$keystore"
+            "$apksigner" sign --ks "$keystore" --ks-key-alias "$SIGNING_KEY_ALIAS" \
+              --ks-pass env:SIGNING_KEYSTORE_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD "$apk"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            # The debug key is public, so anyone could sign an "update" to a released APK.
+            echo "::error::Set the SIGNING_* repository secrets before releasing."
+            exit 1
+          else
+            echo "::warning::SIGNING_KEYSTORE_BASE64 is not set; the APK has a debug key and will not install over the existing app."
+          fi
+          "$apksigner" verify --print-certs "$apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: dilycheck-release
+          path: dilycheck-release.apk
+          if-no-files-found: error
+
+  # Pushing a tag such as v1.0.0 publishes the signed APK as a GitHub Release.
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dilycheck-release
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dilycheck-release.apk \
+            --repo "$GITHUB_REPOSITORY" --title "ДілиЧек $GITHUB_REF_NAME" --generate-notes --verify-tag

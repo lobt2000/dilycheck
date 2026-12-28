@@ -34,6 +34,7 @@ function Tabs() {
           tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
           tabBarActiveTintColor: colors.accent,
           tabBarInactiveTintColor: colors.muted,
+          tabBarLabelStyle: { lineHeight: 14, flexShrink: 0 },
           tabBarIcon: ({ color, size, focused }) => {
             const icons = {
               Check: focused ? 'receipt' : 'receipt-outline',
@@ -45,8 +46,8 @@ function Tabs() {
               <View
                 style={{
                   minWidth: 56,
-                  height: 32,
-                  borderRadius: 16,
+                  height: 28,
+                  borderRadius: 14,
                   alignItems: 'center',
                   justifyContent: 'center',
                   backgroundColor: focused ? colors.surfaceAlt : 'transparent',
