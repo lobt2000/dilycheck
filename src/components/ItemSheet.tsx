@@ -307,7 +307,8 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: spacing.sm },
   editBlock: { gap: spacing.sm },
   editRow: { flexDirection: 'row', gap: spacing.sm },
-  flex: { flex: 1 },
+  // minWidth: 0 lets three inputs share a row on web, where an input has its own minimum width.
+  flex: { flex: 1, minWidth: 0 },
   input: { borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10 },
   btn: { flex: 1, alignItems: 'center', paddingVertical: 12, borderRadius: radius.pill },
 });

@@ -45,8 +45,8 @@ function Tabs() {
               <View
                 style={{
                   minWidth: 56,
-                  height: 32,
-                  borderRadius: 16,
+                  height: 28,
+                  borderRadius: 14,
                   alignItems: 'center',
                   justifyContent: 'center',
                   backgroundColor: focused ? colors.surfaceAlt : 'transparent',
