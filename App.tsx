@@ -34,6 +34,7 @@ function Tabs() {
           tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
           tabBarActiveTintColor: colors.accent,
           tabBarInactiveTintColor: colors.muted,
+          tabBarLabelStyle: { lineHeight: 14, flexShrink: 0 },
           tabBarIcon: ({ color, size, focused }) => {
             const icons = {
               Check: focused ? 'receipt' : 'receipt-outline',
