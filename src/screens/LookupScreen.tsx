@@ -8,7 +8,7 @@ import { t } from '../i18n/uk';
 import { enterSplitWorkspace } from '../navigation';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
-import { confirmAction } from '../ui/confirm';
+import { chooseImportMode, type ImportMode } from '../ui/importMode';
 import { radius, spacing } from '../theme';
 
 export function LookupScreen({
@@ -41,42 +41,39 @@ export function LookupScreen({
   }, [payload]);
   const source = useMemo(() => (parsed.url ? { uri: parsed.url } : null), [parsed.url]);
 
-  const finish = async (body: string) => {
+  const finish = (body: string) => {
     if (handled.current || !parsed.qr) return;
     handled.current = true;
     setBusy(true);
     setError(null);
-    try {
-      const receipt = receiptFromParsedQr(parsed.qr, receiptFromDpsBody(body));
-      const apply = async () => {
-        await importReceipt(receipt, 'qr');
-        enterSplitWorkspace(navigation);
-      };
-      if ((split?.items.length ?? 0) > 0) {
-        confirmAction(
-          t.replaceConfirm,
-          undefined,
-          t.replace,
-          () => void apply(),
-          () => {
-            handled.current = false;
-            setBusy(false);
-          },
-        );
-      } else {
-        await apply();
-      }
-    } catch (err) {
+    const release = () => {
       handled.current = false;
       setBusy(false);
+    };
+    const fail = (err: unknown) => {
+      release();
       setError(err instanceof Error ? err.message : 'Не вдалося прочитати чек');
+    };
+    try {
+      const receipt = receiptFromParsedQr(parsed.qr, receiptFromDpsBody(body));
+      const apply = async (mode: ImportMode) => {
+        try {
+          await importReceipt(receipt, 'qr', mode);
+          enterSplitWorkspace(navigation);
+        } catch (err) {
+          fail(err);
+        }
+      };
+      chooseImportMode(split, receipt, (mode) => void apply(mode), release);
+    } catch (err) {
+      fail(err);
     }
   };
 
   const onMessage = (event: WebViewMessageEvent) => {
     try {
       const message = JSON.parse(event.nativeEvent.data) as { body?: string };
-      if (message.body) void finish(message.body);
+      if (message.body) finish(message.body);
     } catch {
       setError('Не вдалося прочитати відповідь ДПС');
     }

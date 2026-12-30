@@ -11,6 +11,7 @@ import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
 import { radius, spacing } from '../theme';
 import { confirmAction } from '../ui/confirm';
+import { chooseImportMode } from '../ui/importMode';
 import { FuelSheet } from './FuelSheet';
 import { KeyboardSheet } from './KeyboardSheet';
 
@@ -76,18 +77,22 @@ export function ImportSheet({
       });
       if (picked.canceled || picked.assets.length === 0) return;
       const receipt = parseCsv(await new File(picked.assets[0].uri).text());
-      confirmReplace(() => run(() => importReceipt(receipt, 'csv')));
+      chooseImportMode(split, receipt, (mode) => void run(() => importReceipt(receipt, 'csv', mode)));
     } catch (err) {
       setError(err instanceof Error ? err.message : t.csvFailed);
     }
   };
 
   const splitFuel = (trip: FuelTrip) => {
-    confirmReplace(() =>
-      run(async () => {
-        await importReceipt(fuelReceipt(trip), 'fuel');
-        setFuelOpen(false);
-      }),
+    const receipt = fuelReceipt(trip);
+    chooseImportMode(
+      split,
+      receipt,
+      (mode) =>
+        void run(async () => {
+          await importReceipt(receipt, 'fuel', mode);
+          setFuelOpen(false);
+        }),
     );
   };
 

@@ -12,6 +12,7 @@ import {
   activateSplit,
   addManualItem,
   addParticipant,
+  appendReceipt,
   createManualSplit,
   deleteItem,
   deleteParticipant,
@@ -43,6 +44,7 @@ import { calculateSplit } from '../split/calculate';
 import { groupSetupForNewSplit, needsGroupSetup, usablePreviousNames, type GroupSetup } from '../split/group';
 import { settleSplit } from '../split/settle';
 import type { Settlement, SplitItem, SplitResult } from '../split/types';
+import type { ImportMode } from '../ui/importMode';
 
 type SplitContextValue = {
   ready: boolean;
@@ -53,7 +55,7 @@ type SplitContextValue = {
   error: string | null;
   groupSetup: GroupSetup;
   savedGroups: SavedGroup[];
-  /** Set for a few seconds after a delete; undoDelete puts the data back. */
+  /** Set for a few seconds after a delete or a combined receipt; undoDelete puts the data back. */
   undo: { message: string } | null;
   undoDelete: () => Promise<void>;
   dismissUndo: () => void;
@@ -62,7 +64,7 @@ type SplitContextValue = {
   saveGroupAs: (name: string, names: string[]) => Promise<void>;
   removeSavedGroup: (id: number) => Promise<void>;
   loadExample: () => Promise<void>;
-  importReceipt: (receipt: ReceiptImport, source: string) => Promise<void>;
+  importReceipt: (receipt: ReceiptImport, source: string, mode: ImportMode) => Promise<void>;
   reusePreviousGroup: () => Promise<void>;
   saveGroup: (names: string[]) => Promise<void>;
   saveAssignment: (item: SplitItem) => Promise<void>;
@@ -210,14 +212,17 @@ export function SplitProvider({ children }: { children: ReactNode }) {
     [apply, enqueue],
   );
   const importReceipt = useCallback(
-    (receipt: ReceiptImport, source: string) =>
+    (receipt: ReceiptImport, source: string, mode: ImportMode) =>
       enqueue(async () => {
-        const previous = await previousGroupFor(splitRef.current);
-        const next = await replaceReceipt(receipt, source);
+        const current = splitRef.current;
+        const previous = await previousGroupFor(current);
+        const appending = mode === 'append' && current != null;
+        const next = appending ? await appendReceipt(current.id, receipt) : await replaceReceipt(receipt, source);
         await apply(next);
+        if (appending) offerUndo(t.undoReceiptAdded, current, true);
         beginGroupSetup(next, previous);
       }),
-    [apply, beginGroupSetup, enqueue],
+    [apply, beginGroupSetup, enqueue, offerUndo],
   );
   const saveAssignment = useCallback(
     (item: SplitItem) => withSplit((current) => saveItem(current.id, item)),

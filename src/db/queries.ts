@@ -9,6 +9,7 @@ import {
 } from '../split/exampleReceipt';
 import { isRealCurrentSplit } from '../split/current';
 import { isSeededExampleGroup, uniquePersonNames } from '../split/group';
+import { joinReceiptIds, joinWarnings } from '../split/receiptIds';
 import type { SplitItem, SplitMode } from '../split/types';
 import { tipKopFor } from '../split/calculate';
 import { getDb } from './database';
@@ -272,7 +273,7 @@ async function insertParticipants(
   );
 }
 
-async function insertItems(db: SQLiteDatabase, splitId: number, items: SplitItem[]) {
+async function insertItems(db: SQLiteDatabase, splitId: number, items: SplitItem[], firstOrder = 0) {
   await withPrepared(
     db,
     `INSERT INTO items
@@ -295,7 +296,7 @@ async function insertItems(db: SQLiteDatabase, splitId: number, items: SplitItem
               item.lineTotalKop,
               item.mode,
               item.splitMode,
-              i,
+              firstOrder + i,
             ]);
             for (const share of item.shares) {
               await shareStatement.executeAsync([item.id, share.participantId, share.qty, share.weight]);
@@ -372,21 +373,25 @@ export async function seedExampleSplit(): Promise<ActiveSplit> {
   return readSplit(splitId);
 }
 
-/** Stores an imported receipt as a new active split without people; the group sheet asks for them. */
-export async function replaceReceipt(receipt: ReceiptImport, source: string): Promise<ActiveSplit> {
-  const db = await getDb();
-  const stamp = nowIso();
-  const items = receipt.items.map((item, index) => ({
+function importedItems(receipt: ReceiptImport): SplitItem[] {
+  return receipt.items.map((item, index) => ({
     id: newId(`item-${index}`),
     name: item.name,
     qty: item.qty,
     unitPriceKop: item.unitPriceKop,
     discountKop: item.discountKop,
     lineTotalKop: item.lineTotalKop,
-    mode: 'shared' as const,
-    splitMode: 'equal' as const,
+    mode: 'shared',
+    splitMode: 'equal',
     shares: [],
   }));
+}
+
+/** Stores an imported receipt as a new active split without people; the group sheet asks for them. */
+export async function replaceReceipt(receipt: ReceiptImport, source: string): Promise<ActiveSplit> {
+  const db = await getDb();
+  const stamp = nowIso();
+  const items = importedItems(receipt);
   const splitId = await insertSplitContents(
     db,
     async () => {
@@ -407,6 +412,33 @@ export async function replaceReceipt(receipt: ReceiptImport, source: string): Pr
     [],
     items,
   );
+  return readSplit(splitId);
+}
+
+/** Adds an imported receipt to an existing split, keeping its people, payer and assignments. */
+export async function appendReceipt(splitId: number, receipt: ReceiptImport): Promise<ActiveSplit> {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    const split = await db.getFirstAsync<{ receipt_id: string | null; warning: string | null }>(
+      'SELECT receipt_id, warning FROM splits WHERE id = ?',
+      splitId,
+    );
+    if (!split) throw new Error('Чек не знайдено');
+    await insertItems(db, splitId, importedItems(receipt), await nextSortOrder(db, 'items', splitId));
+    // Debts grow with the new items, so earlier "paid back" marks no longer cover them.
+    await db.runAsync('DELETE FROM debt_payments WHERE split_id = ?', splitId);
+    await db.runAsync(
+      `UPDATE splits SET receipt_id = ?, warning = ?, bought_at = COALESCE(bought_at, ?),
+              total_kop = total_kop + ?, updated_at = ?
+       WHERE id = ?`,
+      joinReceiptIds(split.receipt_id, receipt.receiptId),
+      joinWarnings(split.warning, receipt.warning),
+      receipt.boughtAt,
+      receipt.totalKop,
+      nowIso(),
+      splitId,
+    );
+  });
   return readSplit(splitId);
 }
 

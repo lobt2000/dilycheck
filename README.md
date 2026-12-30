@@ -9,6 +9,7 @@ Personal Android helper for splitting one receipt among friends. Scan a Ukrainia
 </p>
 
 - Split each item equally, by quantity or by shares
+- Combine several receipts into one split
 - Mark who paid and see who owes whom
 - Trip fuel calculator, tips, saved groups and history
 - Copy the summary for a chat, with an optional monobank Jar link

@@ -18,3 +18,7 @@ npm-debug.*
 *.db
 *.db-wal
 *.db-shm
+
+# EAS signing credentials
+credentials.json
+credentials/
