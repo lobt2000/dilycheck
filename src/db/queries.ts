@@ -735,6 +735,12 @@ export async function deleteParticipant(splitId: number, id: string): Promise<Ac
   const db = await getDb();
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM item_shares WHERE participant_id = ?', id);
+    // People left with zero pieces cannot carry the item; without them it goes back to everyone below.
+    await db.runAsync(
+      `DELETE FROM item_shares WHERE qty <= 0
+         AND item_id IN (SELECT id FROM items WHERE split_id = ? AND split_mode = 'quantity')`,
+      splitId,
+    );
     await db.runAsync(
       `UPDATE items SET mode = 'shared', split_mode = 'equal'
        WHERE split_id = ? AND mode = 'selected'

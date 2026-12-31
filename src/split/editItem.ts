@@ -32,3 +32,16 @@ export function applyItemEdit(item: SplitItem, edit: ItemEdit): EditedFields {
   if (lineTotalKop < 0) throw new Error(t.discountTooBig);
   return { name, qty, unitPriceKop, discountKop, lineTotalKop };
 }
+
+/** Validates an item typed by hand. A negative price is allowed: it is how a discount is added as its own line. */
+export function newItemFields(edit: ItemEdit): Omit<EditedFields, 'lineTotalKop'> {
+  const name = edit.name.trim();
+  if (!name) throw new Error(t.nameRequired);
+  const qty = parseQty(edit.qty);
+  if (qty <= 0) throw new Error(`Некоректна кількість: ${edit.qty}`);
+  const unitPriceKop = parseMoneyToKop(edit.price);
+  const discountKop = edit.discount.trim() ? parseMoneyToKop(edit.discount) : 0;
+  if (discountKop < 0) throw new Error(t.negativeAmount);
+  if (discountKop > 0 && Math.round(qty * unitPriceKop) < discountKop) throw new Error(t.discountTooBig);
+  return { name, qty, unitPriceKop, discountKop };
+}

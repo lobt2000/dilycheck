@@ -63,3 +63,12 @@ test('surfaces the DPS captcha rejection', () => {
     /CAPTCHA/,
   );
 });
+
+test('opens a scanned PRRO link with a dashed date and colon time', () => {
+  assert.equal(
+    fiscalCheckUrl(
+      'https://cabinet.tax.gov.ua/cashregs/check?id=1234567890&type=3&fn=4000000001&date=2026-12-31&time=09:15:11&sm=1357.2',
+    ),
+    'https://cabinet.tax.gov.ua/cashregs/check?id=1234567890&date=20261231&time=0915&fn=4000000001&sm=1357.2',
+  );
+});

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyItemEdit, itemEditFields } from './editItem';
+import { applyItemEdit, itemEditFields, newItemFields } from './editItem';
 import type { SplitItem } from './types';
 
 const beer: SplitItem = {
@@ -39,4 +39,12 @@ test('invalid input is rejected with a readable message', () => {
   assert.throws(() => applyItemEdit(beer, { ...itemEditFields(beer), name: ' ' }), /назву/);
   assert.throws(() => applyItemEdit(beer, { ...itemEditFields(beer), qty: '0' }), /кількість/i);
   assert.throws(() => applyItemEdit(beer, { ...itemEditFields(beer), discount: '500' }), /Знижка/);
+});
+
+test('validates an item typed by hand', () => {
+  const typed = { name: ' Сет ', qty: '2', price: '100', discount: '' };
+  assert.deepEqual(newItemFields(typed), { name: 'Сет', qty: 2, unitPriceKop: 10000, discountKop: 0 });
+  assert.equal(newItemFields({ ...typed, qty: '1', price: '-70,80' }).unitPriceKop, -7080);
+  assert.throws(() => newItemFields({ ...typed, discount: '200,01' }), /Знижка/);
+  assert.throws(() => newItemFields({ ...typed, qty: '0' }), /кількість/);
 });

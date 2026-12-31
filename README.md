@@ -1,6 +1,6 @@
 # ДілиЧек
 
-Personal Android helper for splitting one receipt among friends. Scan a Ukrainian fiscal QR, import CSV, or add items by hand, then assign lines and copy who pays what.
+Personal Android helper for splitting one receipt among friends. Scan a Ukrainian fiscal QR, import a CSV or fiscal XML file, or add items by hand, then assign lines and copy who pays what.
 
 <p>
   <img src="docs/screenshots/check.png" width="240" alt="Receipt items with the price per person">

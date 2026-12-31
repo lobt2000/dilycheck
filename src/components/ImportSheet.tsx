@@ -3,10 +3,10 @@ import { File } from 'expo-file-system';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n/uk';
-import { parseCsv } from '../import/csv';
+import { parseReceiptFile } from '../import/file';
 import { parseFiscalQr } from '../import/qr';
+import { newItemFields } from '../split/editItem';
 import { fuelReceipt, type FuelTrip } from '../split/fuel';
-import { parseMoneyToKop, parseQty } from '../split/money';
 import { useSplit } from '../state/SplitContext';
 import { useTheme } from '../state/ThemeContext';
 import { radius, spacing } from '../theme';
@@ -68,18 +68,28 @@ export function ImportSheet({
   };
 
   // Pick and parse first, so cancelling the picker or a bad file never asks to replace the receipt.
-  const importCsv = async () => {
+  const importFile = async () => {
     setError(null);
     try {
       const picked = await getDocumentAsync({
-        type: ['text/csv', 'text/comma-separated-values', 'text/plain', 'application/vnd.ms-excel'],
+        type: [
+          'text/csv',
+          'text/comma-separated-values',
+          'text/plain',
+          'application/vnd.ms-excel',
+          'text/xml',
+          'application/xml',
+          // Some Android file providers do not know the type of an .xml file.
+          'application/octet-stream',
+        ],
         copyToCacheDirectory: true,
       });
       if (picked.canceled || picked.assets.length === 0) return;
-      const receipt = parseCsv(await new File(picked.assets[0].uri).text());
-      chooseImportMode(split, receipt, (mode) => void run(() => importReceipt(receipt, 'csv', mode)));
+      const asset = picked.assets[0];
+      const { receipt, source } = parseReceiptFile(await new File(asset.uri).bytes(), asset.name);
+      chooseImportMode(split, receipt, (mode) => void run(() => importReceipt(receipt, source, mode)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.csvFailed);
+      setError(err instanceof Error ? err.message : t.fileFailed);
     }
   };
 
@@ -138,12 +148,12 @@ export function ImportSheet({
         </Pressable>
         <Pressable
           disabled={busy}
-          onPress={() => void importCsv()}
-          accessibilityHint={t.csvHint}
+          onPress={() => void importFile()}
+          accessibilityHint={t.fileHint}
           style={[styles.btn, { backgroundColor: colors.accentSoft }]}
         >
-          <Text style={{ color: colors.accent, fontWeight: '800' }}>{t.importCsv}</Text>
-          <Text style={{ color: colors.muted, fontSize: 11 }}>{t.csvHint}</Text>
+          <Text style={{ color: colors.accent, fontWeight: '800' }}>{t.importFile}</Text>
+          <Text style={{ color: colors.muted, fontSize: 11 }}>{t.fileHint}</Text>
         </Pressable>
         <Text style={{ color: colors.text, fontWeight: '800' }}>{t.manual}</Text>
         <TextInput
@@ -186,13 +196,7 @@ export function ImportSheet({
         <Pressable
           onPress={() =>
             run(async () => {
-              if (!name.trim()) throw new Error(t.nameRequired);
-              await addItem({
-                name: name.trim(),
-                qty: parseQty(qty),
-                unitPriceKop: parseMoneyToKop(price),
-                discountKop: discount.trim() ? parseMoneyToKop(discount) : 0,
-              });
+              await addItem(newItemFields({ name, qty, price, discount }));
             })
           }
           style={[styles.btn, { backgroundColor: colors.surfaceAlt }]}

@@ -13,7 +13,8 @@ export function personMessage(
   return lines.join('\n');
 }
 
-function allocate(totalKop: number, weights: number[]): number[] {
+/** Splits a sum by weights to the exact kopiyka. */
+export function allocate(totalKop: number, weights: number[]): number[] {
   const sum = weights.reduce((acc, weight) => acc + weight, 0);
   if (sum <= 0) {
     throw new Error('Немає часток для розподілу');

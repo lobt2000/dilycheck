@@ -203,10 +203,16 @@ Columns:
 - `name` required
 - `qty` optional, default `1`
 - `unit_price` required unless `line_total` is present
-- `line_total` optional
-- `discount` optional, default `0`
+- `line_total` optional, the sum before `discount`; if `unit_price` is also given and `qty × unit_price` differs from it, it is taken as the paid amount
+- `discount` optional, default `0`, not negative; a discount can also be its own row with a negative sum
 
 Decimal comma and decimal point are both accepted. One imported file becomes the current receipt and replaces the current item list after confirm.
+
+### XML
+
+Fiscal receipt XML saved from the DPS site (`CHECK` or `RQ`), UTF-8 or windows-1251. The same file button accepts CSV and XML and tells them apart by content.
+
+A row sum may be printed before or after its discount. The reading that matches the receipt total wins. A discount on the whole receipt is spread over the rows by their sums. If the rows still do not match the total, the receipt shows a warning.
 
 ### Manual
 
@@ -240,7 +246,7 @@ Discount stays on its own line. Example: Kronenbourg Blanc, 2 × 76,90, discount
 
 SQLite tables:
 
-- `splits`: id, title, receipt_id, bought_at, total_kop, source (`qr` | `csv` | `manual` | `example`), jar_url, created_at, updated_at
+- `splits`: id, title, receipt_id, bought_at, total_kop, source (`qr` | `csv` | `xml` | `manual` | `example`), jar_url, created_at, updated_at
 - `participants`: id, split_id, name, sort_order, color
 - `items`: id, split_id, name, qty, unit_price_kop, discount_kop, line_total_kop, mode (`shared` | `selected`), sort_order
 - `item_shares`: item_id, participant_id, qty, weight

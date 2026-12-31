@@ -26,7 +26,7 @@ export function CheckScreen() {
   // Imported receipts remember their total, so later edits or deletions are visible.
   const changedFromReceipt =
     !!split &&
-    (split.source === 'qr' || split.source === 'csv') &&
+    (split.source === 'qr' || split.source === 'csv' || split.source === 'xml') &&
     split.receiptTotalKop > 0 &&
     itemsKop !== split.receiptTotalKop;
   const peopleCount = split?.participants.length ?? 0;
