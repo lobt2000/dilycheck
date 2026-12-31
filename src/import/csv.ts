@@ -52,23 +52,35 @@ export function parseCsv(text: string): ReceiptImport {
 
   const items: ImportedItem[] = [];
   const badRows: number[] = [];
+  let extraCells = false;
 
   for (let i = 1; i < lines.length; i += 1) {
     const cells = splitCsvLine(lines[i], delimiter);
     try {
+      // An unquoted "53,90" in a comma file makes an extra cell; reading on would drop the kopiykas.
+      if (cells.slice(headers.length).some(Boolean)) {
+        extraCells = true;
+        throw new Error('cells');
+      }
       const name = cells[nameIdx]?.trim();
       if (!name) throw new Error('name');
       const qty = qtyIdx >= 0 && cells[qtyIdx] ? parseQty(cells[qtyIdx]) : 1;
-      const discountKop = discountIdx >= 0 && cells[discountIdx] ? parseMoneyToKop(cells[discountIdx]) : 0;
+      if (qty <= 0) throw new Error('qty');
+      const statedDiscountKop = discountIdx >= 0 && cells[discountIdx] ? parseMoneyToKop(cells[discountIdx]) : 0;
       const unitPriceKop = unitIdx >= 0 && cells[unitIdx] ? parseMoneyToKop(cells[unitIdx]) : null;
-      const lineTotalKop =
-        totalIdx >= 0 && cells[totalIdx]
-          ? parseMoneyToKop(cells[totalIdx])
-          : unitPriceKop == null
-            ? null
-            : Math.round(qty * unitPriceKop) - discountKop;
-      if (lineTotalKop == null) throw new Error('price');
-      const resolvedUnit = unitPriceKop ?? Math.round((lineTotalKop + discountKop) / qty);
+      const givenTotalKop = totalIdx >= 0 && cells[totalIdx] ? parseMoneyToKop(cells[totalIdx]) : null;
+      const grossKop = unitPriceKop == null ? givenTotalKop : Math.round(qty * unitPriceKop);
+      if (grossKop == null) throw new Error('price');
+      // As on a fiscal receipt, line_total is the sum before the discount, unless unit_price shows it is already paid.
+      const paidKop = grossKop - statedDiscountKop;
+      const alreadyPaid = givenTotalKop != null && Math.abs(givenTotalKop - paidKop) < Math.abs(givenTotalKop - grossKop);
+      const lineTotalKop = alreadyPaid ? givenTotalKop : (givenTotalKop ?? grossKop) - statedDiscountKop;
+      // A negative line is a discount written as its own row.
+      if (statedDiscountKop < 0 || (statedDiscountKop > 0 && lineTotalKop < 0)) throw new Error('discount');
+      // A gap bigger than the rounding of unit_price is a discount without its own column.
+      const gapKop = grossKop - lineTotalKop;
+      const discountKop = statedDiscountKop || (gapKop > Math.max(1, qty / 2) ? gapKop : 0);
+      const resolvedUnit = unitPriceKop ?? Math.round(grossKop / qty);
       items.push({
         name,
         qty,
@@ -82,7 +94,8 @@ export function parseCsv(text: string): ReceiptImport {
   }
 
   if (badRows.length) {
-    throw new Error(`CSV має помилку в рядку: ${badRows.join(', ')}`);
+    const hint = extraCells ? '. Якщо копійки пишете через кому, розділяйте колонки крапкою з комою' : '';
+    throw new Error(`CSV має помилку в рядку: ${badRows.join(', ')}${hint}`);
   }
 
   return {

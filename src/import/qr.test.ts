@@ -55,3 +55,20 @@ test('keeps MAC values that contain equals signs', () => {
 test('rejects a non-fiscal payload', () => {
   assert.throws(() => parseFiscalQr('https://example.com'), /фіскальн/i);
 });
+
+test('accepts separated dates, short hours, decimal comma and escaped ampersands', () => {
+  for (const query of [
+    'id=45&amp;fn=3000898168&amp;sm=780,00&amp;date=2022-09-04&amp;time=9:30',
+    'id=45&fn=3000898168&sm=780.00&date=04.09.2022&time=09:30',
+    'id=45&fn=3000898168&sm=780.00&date=20220904T0930',
+    'id=45&fn=3000898168&sm=780.00&date=2022-09-04%2009:30',
+  ]) {
+    const qr = parseFiscalQr(`https://cabinet.tax.gov.ua/cashregs/check?${query}`);
+    assert.deepEqual([qr.id, qr.sm, qr.date, qr.time], ['45', '780.00', '20220904', '0930'], query);
+  }
+});
+
+test('explains what was read and what is missing', () => {
+  assert.throws(() => parseFiscalQr('https://example.com/promo'), /не QR фіскального.*example\.com\/promo/);
+  assert.throws(() => parseFiscalQr('id=45&fn=3000898168&sm=780.00&date=20220904'), /бракує даних: time/);
+});
